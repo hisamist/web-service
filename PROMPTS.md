@@ -71,3 +71,12 @@
 **Ce qu'elle a bien fait :**
 
 **Ce qu'on a dû corriger, et pourquoi :**
+
+## Étape 8
+
+**Ce qu'on a demandé à l'IA :**
+> Nous poser les questions à trancher pour le filet de sécurité (Q1 à Q5). Nous avons choisi : désigner 6 tests existants (double paiement, liste plafonnée, profil sans fuite, 404, limite de débit, sans code promo), un script qui sabote chacune des 6 protections et vérifie que le test devient rouge, une capture à la main du double paiement saboté, une CI GitHub Actions avec Bun 1.2.23 figé et un badge, et un README complet.
+
+**Ce qu'elle a bien fait :**
+
+**Ce qu'on a dû corriger, et pourquoi :**
