@@ -62,3 +62,12 @@
 **Ce qu'elle a bien fait :**
 
 **Ce qu'on a dû corriger, et pourquoi :**
+
+## Étape 7
+
+**Ce qu'on a demandé à l'IA :**
+> Nous poser les questions à trancher pour les codes promo (Q1 à Q7). Nous avons choisi : pas de v2 (ajouts seulement, donc pas de Sunset), totalCents = montant à payer + subtotalCents / discountCents, table promo_codes (pourcentage ou montant, dates de validité, arrondi vers le bas, total ≥ 0), 422 PROMO_CODE_INVALID, seulement les dates comme limite, nouveaux champs absents sans code, réduction visible dans le détail. Mettre à jour le contrat et DECISIONS.md, puis écrire les 12 tests validés et montrer qu'ils échouent.
+
+**Ce qu'elle a bien fait :**
+
+**Ce qu'on a dû corriger, et pourquoi :**
