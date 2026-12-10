@@ -1,0 +1,31 @@
+meta {
+  name: 3 - Créer une commande
+  type: http
+  seq: 3
+}
+
+post {
+  url: {{baseUrl}}/restaurants/3/orders
+  body: json
+  auth: none
+}
+
+body:json {
+  {
+    "userId": 42,
+    "items": [
+      { "menuItemId": 21, "quantity": 2 },
+      { "menuItemId": 22, "quantity": 1 }
+    ]
+  }
+}
+
+assert {
+  res.status: eq 201
+  res.body.status: eq pending
+}
+
+script:post-response {
+  // On garde l'id de la commande créée : la requête 4 la paie.
+  bru.setVar("orderId", res.body.id);
+}

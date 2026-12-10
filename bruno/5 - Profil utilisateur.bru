@@ -1,0 +1,17 @@
+meta {
+  name: 5 - Profil utilisateur
+  type: http
+  seq: 5
+}
+
+get {
+  url: {{baseUrl}}/users/42
+  body: none
+  auth: none
+}
+
+assert {
+  res.status: eq 200
+  res.body.email: isUndefined
+  res.body.phone: isUndefined
+}
