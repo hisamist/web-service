@@ -41,9 +41,11 @@ export function seed(db) {
   const debut = Date.parse("2025-12-01T00:00:00Z");
   const fin = Date.parse("2026-12-01T00:00:00Z");
 
-  // Mot de passe haché avec bcrypt (fourni par Bun, aucune dépendance).
-  // Un seul hash, coût faible : c'est une donnée de démo, et elle ne sort jamais de l'API.
-  const hash = Bun.password.hashSync("motdepasse-demo", { algorithm: "bcrypt", cost: 4 });
+  // Mot de passe haché avec bcrypt (fourni par Bun, aucune dépendance). Étape 5, Q4 :
+  // un mot de passe de démo différent par utilisateur ("demo-<id>"), donc un hash différent par utilisateur
+  // (bcrypt ajoute aussi un sel aléatoire). Coût 4 : seed rapide ; à monter à 10 ou plus en production.
+  // Le mot de passe dépend de l'id, pas du générateur aléatoire : les ID et totaux du seed ne changent pas.
+  const hacher = (id) => Bun.password.hashSync(`demo-${id}`, { algorithm: "bcrypt", cost: 4 });
 
   const insertRestaurant = db.prepare("INSERT INTO restaurants (id, name, created_at) VALUES (?, ?, ?)");
   const insertPlat = db.prepare("INSERT INTO menu_items (restaurant_id, name, price_cents) VALUES (?, ?, ?)");
@@ -79,7 +81,7 @@ export function seed(db) {
     for (let u = 1; u <= NB_USERS; u++) {
       const prenom = auHasard(PRENOMS);
       const login = prenom.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
-      insertUser.run(u, prenom, `${login}.${u}@example.com`, `+336${entier(10000000, 99999999)}`, hash, iso(debut));
+      insertUser.run(u, prenom, `${login}.${u}@example.com`, `+336${entier(10000000, 99999999)}`, hacher(u), iso(debut));
     }
 
     // Commandes : dates croissantes avec l'id, donc « la plus récente d'abord » = id décroissant.
