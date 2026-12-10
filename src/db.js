@@ -1,0 +1,65 @@
+import { Database } from "bun:sqlite";
+
+// Schéma de la base. Prix en centimes (entiers), dates en ISO 8601 UTC (texte), voir openapi.yaml.
+const SCHEMA = `
+CREATE TABLE IF NOT EXISTS restaurants (
+  id          INTEGER PRIMARY KEY,
+  name        TEXT NOT NULL,
+  created_at  TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS menu_items (
+  id             INTEGER PRIMARY KEY,
+  restaurant_id  INTEGER NOT NULL REFERENCES restaurants(id),
+  name           TEXT NOT NULL,
+  price_cents    INTEGER NOT NULL CHECK (price_cents > 0)
+);
+
+-- email, phone et password_hash ne doivent jamais sortir de l'API (étape 5).
+CREATE TABLE IF NOT EXISTS users (
+  id             INTEGER PRIMARY KEY,
+  first_name     TEXT NOT NULL,
+  email          TEXT NOT NULL UNIQUE,
+  phone          TEXT NOT NULL,
+  password_hash  TEXT NOT NULL,
+  created_at     TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS orders (
+  id             INTEGER PRIMARY KEY,
+  restaurant_id  INTEGER NOT NULL REFERENCES restaurants(id),
+  user_id        INTEGER NOT NULL REFERENCES users(id),
+  status         TEXT NOT NULL CHECK (status IN ('pending', 'paid')),
+  total_cents    INTEGER NOT NULL,
+  currency       TEXT NOT NULL DEFAULT 'EUR',
+  created_at     TEXT NOT NULL
+);
+
+-- Le prix unitaire est recopié au moment de la commande : si le menu change, la commande ne change pas.
+CREATE TABLE IF NOT EXISTS order_items (
+  id                INTEGER PRIMARY KEY,
+  order_id          INTEGER NOT NULL REFERENCES orders(id),
+  menu_item_id      INTEGER NOT NULL REFERENCES menu_items(id),
+  name              TEXT NOT NULL,
+  quantity          INTEGER NOT NULL CHECK (quantity BETWEEN 1 AND 50),
+  unit_price_cents  INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_order_items_order ON order_items(order_id);
+
+CREATE TABLE IF NOT EXISTS payments (
+  id            INTEGER PRIMARY KEY,
+  order_id      INTEGER NOT NULL REFERENCES orders(id),
+  amount_cents  INTEGER NOT NULL,
+  currency      TEXT NOT NULL,
+  status        TEXT NOT NULL,
+  created_at    TEXT NOT NULL
+);
+`;
+
+// Ouvre (ou crée) la base et applique le schéma. ":memory:" pour les tests.
+export function openDb(path = process.env.DB_PATH ?? "miamzy.db") {
+  const db = new Database(path, { create: true });
+  db.exec("PRAGMA foreign_keys = ON;");
+  db.exec(SCHEMA);
+  return db;
+}
