@@ -38,19 +38,21 @@ paths:
       summary: Lister les commandes
       description: |
         Renvoie une page de commandes, de la plus récente à la plus ancienne.
-        Sans paramètre, renvoie les 20 premières. Une `limit` au-delà de 100 est
-        plafonnée à 100 (pas d'erreur). Pour la page suivante, renvoyer le
+        Sans paramètre, renvoie les 20 premières. Une `limit` au-delà de 50 est
+        plafonnée à 50 (pas d'erreur) ; le champ `limit` de la réponse indique la
+        valeur réellement appliquée. Pour la page suivante, renvoyer le
         `nextCursor` reçu dans le paramètre `cursor`.
       operationId: listOrders
       parameters:
         - name: limit
           in: query
           required: false
-          description: Nombre de commandes par page. Défaut 20, maximum 100 (plafonné au-delà).
+          description: Nombre de commandes par page. Défaut 20, maximum 50 (plafonné au-delà).
           schema:
             type: integer
             minimum: 1
             default: 20
+          example: 20
         - name: cursor
           in: query
           required: false
@@ -559,12 +561,18 @@ components:
 
     OrderPage:
       type: object
-      required: [data, nextCursor]
+      required: [data, limit, nextCursor]
       properties:
         data:
           type: array
           items:
             $ref: '#/components/schemas/OrderSummary'
+        limit:
+          type: integer
+          minimum: 1
+          maximum: 50
+          description: Taille de page réellement appliquée (20 par défaut ; une demande au-delà de 50 est ramenée à 50).
+          example: 50
         nextCursor:
           type: [string, 'null']
           description: À passer dans `cursor` pour la page suivante ; `null` s'il n'y a plus de page.
