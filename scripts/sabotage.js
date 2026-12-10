@@ -7,6 +7,7 @@
 //
 // Lancement : bun scripts/sabotage.js        (les 6)
 //             bun scripts/sabotage.js 1      (seulement le sabotage n° 1)
+//             bun scripts/sabotage.js 1 --detail   (affiche aussi la vraie sortie rouge de bun test)
 //
 // Le script ne touche qu'aux fichiers de src/, et les restaure depuis leur contenu lu au départ.
 
@@ -61,16 +62,25 @@ const SABOTAGES = [
 // Échappe un nom de test pour l'option -t de bun test (c'est une expression régulière).
 const enRegex = (texte) => texte.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-// Lance un seul test ; renvoie true s'il passe.
-function testPasse([fichier, nom]) {
+// Lance un seul test ; renvoie true s'il passe. Avec --detail, affiche la sortie quand il échoue.
+function testPasse([fichier, nom], { afficherEchec = false } = {}) {
   const r = Bun.spawnSync(["bun", "test", fichier, "-t", enRegex(nom)], { stdout: "pipe", stderr: "pipe" });
   const sortie = r.stdout.toString() + r.stderr.toString();
   if (!/\b1 pass\b|\b[1-9]\d* pass\b/.test(sortie) && r.exitCode === 0)
     throw new Error(`aucun test trouvé pour « ${nom} »`); // garde-fou : un nom mal écrit ne doit pas passer pour vert
+  if (afficherEchec && r.exitCode !== 0) {
+    console.log(`   ----- sortie de : bun test ${fichier} -t "${nom}" -----`);
+    console.log(sortie.trim().replace(/^/gm, "   | "));
+    console.log("   -----");
+  }
   return r.exitCode === 0;
 }
 
-const choix = process.argv[2] ? [Number(process.argv[2])] : SABOTAGES.map((_, i) => i + 1);
+// Arguments : un numéro de sabotage (facultatif) et --detail (facultatif), dans n'importe quel ordre.
+const args = process.argv.slice(2);
+const detail = args.includes("--detail");
+const numero = args.find((a) => /^\d+$/.test(a));
+const choix = numero ? [Number(numero)] : SABOTAGES.map((_, i) => i + 1);
 let ok = 0;
 
 for (const n of choix) {
@@ -89,7 +99,7 @@ for (const n of choix) {
     }
     await Bun.write(s.fichier, sabote);
 
-    const rouge = !testPasse(s.test);
+    const rouge = !testPasse(s.test, { afficherEchec: detail });
     console.log(`   après le sabotage : test ${rouge ? "ROUGE ✔ (la protection est bien gardée)" : "VERT ✘ (le test ne garde pas la protection !)"}`);
     if (rouge) ok++;
   } catch (e) {

@@ -63,6 +63,7 @@ Vérifier que chaque test devient **rouge** si on retire sa protection (le code 
 ```bash
 bun scripts/sabotage.js      # les 6 protections
 bun scripts/sabotage.js 1    # seulement le double paiement
+bun scripts/sabotage.js 1 --detail   # montre aussi la vraie sortie rouge de bun test
 ```
 
 ## Scripts
