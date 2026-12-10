@@ -34,14 +34,22 @@ Base de données choisie : SQLite (via `bun:sqlite`, intégré à Bun)
 |--------|-------|--------------------|-----------------------|
 | Lister les commandes | `GET /v1/orders?limit=&cursor=` | `200` : une page de commandes (20 par défaut, 100 au maximum) et un `nextCursor` | `400` limit ou cursor invalide · `429` trop de requêtes |
 | Consulter une commande | `GET /v1/orders/{orderId}` | `200` : la commande avec ses plats | `400` id invalide · `404` commande inexistante · `429` |
-| Créer une commande | `POST /v1/restaurants/{restaurantId}/orders` | `201` : la commande créée, avec l'en-tête `Location` | `400` JSON illisible · `404` restaurant, utilisateur ou plat inexistant · `422` panier vide ou quantité invalide · `429` |
-| Payer une commande | `POST /v1/orders/{orderId}/payments` + en-tête `Idempotency-Key` | `201` : le paiement ; même clé renvoyée = même réponse, aucun nouveau débit | `400` clé absente ou JSON illisible · `404` commande inexistante · `409` déjà payée · `422` clé réutilisée pour une autre requête · `429` |
+| Créer une commande | `POST /v1/restaurants/{restaurantId}/orders` | `201` : la commande créée, avec l'en-tête `Location` | `400` id invalide ou JSON illisible · `404` restaurant inexistant · `415` corps non JSON · `422` champ manquant, panier vide, quantité invalide, utilisateur ou plat inconnu · `429` |
+| Payer une commande | `POST /v1/orders/{orderId}/payments` + en-tête `Idempotency-Key` | `201` : le paiement ; même clé renvoyée = même réponse, aucun nouveau débit | `400` id invalide, clé absente ou JSON illisible · `404` commande inexistante · `409` déjà payée · `415` corps non JSON · `422` `method` invalide, ou clé réutilisée pour une autre requête · `429` |
 | Consulter un profil | `GET /v1/users/{userId}` | `200` : `id`, `firstName`, `createdAt` uniquement | `400` id invalide · `404` utilisateur inexistant · `429` |
 
-Toutes les erreurs ont la même forme :
+Pour toutes les routes : `404` route inconnue · `405` méthode non prévue (avec l'en-tête `Allow`) · `500` erreur imprévue.
+
+Toutes les erreurs ont la même forme, Problem Details (RFC 9457), avec `Content-Type: application/problem+json` (choisi à l'étape 2 ; à l'étape 0, c'était `{ error: { code, message } }`) :
 
 ```json
-{ "error": { "code": "ORDER_NOT_FOUND", "message": "La commande 999999 n'existe pas." } }
+{
+  "type": "/problems/order-not-found",
+  "title": "Commande introuvable",
+  "status": 404,
+  "detail": "La commande 999999 n'existe pas.",
+  "code": "ORDER_NOT_FOUND"
+}
 ```
 
 ## Journal par étape
@@ -54,6 +62,17 @@ Toutes les erreurs ont la même forme :
 | 1 | **D3 – Structure du code** : `src/app.js` exporte `createApp(db)`, et `src/index.js` ouvre la vraie base puis démarre le serveur. | `createApp(db)` permet de tester avec une base en mémoire via `app.handle()`, sans serveur sur un port. | Un seul fichier `index.js` : les tests devraient lancer un serveur et utiliser la vraie base. |
 | 1 | **IDs d'URL convertis à la main** (`parseId` : entier ≥ 1, sinon `400 INVALID_ID`), sans `t.Numeric` d'Elysia sur `params`. | Avec Bun 1.2, le routeur natif fournit un objet `params` figé : la conversion d'Elysia essaie de le modifier et la requête plante en `500` (constaté avec curl sur le vrai serveur ; `app.handle()` dans les tests ne passe pas par ce routeur). | Mettre à jour Bun sur toutes les machines du groupe : la correction dépendrait de l'environnement de chacun. |
 | 1 | **D4 – Base de test** : SQLite `:memory:`, recréée avant chaque test avec des données connues. | Rapide, repart de zéro à chaque test, rien sur le disque. | Un fichier `test.db` dédié : plus lent, et il faut le nettoyer entre les tests. |
-| 2 | | | |
+| 2 | **Format d'erreur** : Problem Details (RFC 9457), `Content-Type: application/problem+json`, champs `type`, `title`, `status`, `detail`, `code` (+ `errors` pour la validation). Le contrat est modifié d'abord. | Règle 2 du cours : une forme standard, unique pour toutes les erreurs ; `code` reste stable pour le code client. | Garder `{ error: { code, message } }` de l'étape 0 : format maison, non standard. |
+| 2 | **Q1 – `type`** : chemin relatif par erreur, `/problems/order-not-found`. | Avec `about:blank`, la RFC impose que `title` soit le texte HTTP standard (« Not Found ») : on veut un `title` en français. Un chemin relatif évite d'inventer un nom de domaine. | `about:blank` (titre imposé en anglais). URI absolue `https://…` (domaine à inventer, lien qui ne mène nulle part). |
+| 2 | **Q2 – 400 ou 422** : `400` = requête illisible (JSON malformé, identifiant ou paramètre invalide, en-tête obligatoire absent) ; `422` = requête lisible mais qui ne respecte pas les règles (panier vide, quantité hors de 1 à 50, champ manquant, `method` invalide). | Le client sait si le problème est la forme (il doit corriger sa requête technique) ou le contenu (il doit corriger les données de l'utilisateur). Règle déjà posée par le contrat. | Tout en `400` : on ne distingue plus « je n'ai pas pu lire » de « j'ai lu, mais c'est faux ». |
+| 2 | **Q3 – Objet cité dans le corps inexistant** (`userId`, `menuItemId`) → `422` (`USER_NOT_FOUND`, `MENU_ITEM_NOT_FOUND`). Le restaurant de l'URL inexistant reste en `404`. Contrat modifié. | Le `404` désigne la ressource de l'URL ; ici l'URL existe, c'est le corps qui est faux. | `404` (contrat de l'étape 0) : laisserait croire que la route n'existe pas. |
+| 2 | **Q4 – Détail de validation** : `errors: [{ field, detail }]`. | Nom proposé par le cours (« ex. `code`, `errors` ») ; `detail` reprend le vocabulaire de Problem Details. | `details: [{ field, issue }]` de l'étape 0. |
+| 2 | **Q5 – Mauvaise méthode** sur une route existante → `405` avec l'en-tête `Allow` (ex. `DELETE /v1/orders/1` → `Allow: GET`). | Règle 2 : le code dit la vérité ; la ressource existe, c'est la méthode qui est refusée. `Allow` dit au client quoi utiliser. | `404` par défaut d'Elysia : faux, la ressource existe. |
+| 2 | **Q6 – Corps non JSON** sur un POST (création de commande et paiement) → `415`. | Le code exact pour un format de corps non pris en charge : le client sait qu'il doit envoyer `Content-Type: application/json`. | Le traiter comme un JSON illisible (`400`) : message moins précis. |
+| 2 | **Q7 – Liste des échecs par route** validée (voir le tableau « Ressources et routes » et `openapi.yaml`). Pour toutes les routes : `404` route inconnue, `405` méthode, `500` erreur imprévue sans détail interne. | Chaque échec possible a un code et un `code` stable, décidés avant le code. | — |
+| 2 | **Q9 – Ordre des vérifications** : d'abord la forme de la requête, puis l'existence, puis l'état. ID d'URL (`400`) → `Content-Type` (`415`) → JSON lisible (`400`) → en-tête obligatoire (`400`) → règles du corps (`422`) → existence (`404`, puis `422` pour un objet cité dans le corps) → état (`409`). | Une requête invalide ne lit jamais la base. Le client corrige d'abord sa requête, puis apprend si la ressource existe. | Vérifier l'existence d'abord (`404`) : la base serait lue même pour une requête invalide. |
+| 2 | **Q10 – Nom du champ en erreur** dans `errors` : notation JavaScript, `items[0].quantity`. | Plus lisible pour le front, qui peut afficher l'erreur à côté du bon champ. | JSON Pointer `/items/0/quantity` : standard, mais moins lisible. |
+| 2 | **D5 – Nom du curseur** : on garde `nextCursor`. | Cohérent avec les autres champs en camelCase (`totalCents`, `createdAt`, `firstName`). | `next_cursor` (convention du cours) : mélangerait deux styles de nommage dans la même réponse. |
+| 2 | **Q8 – Branche** : `etape-2-erreurs` créée depuis `etape-1-cinq-routes` ; l'étape 1 sera fusionnée avant d'ouvrir la pull request de l'étape 2. | Avancer sur l'étape 2 sans attendre la fusion de l'étape 1. | Attendre la fusion de l'étape 1 pour partir de `main`. |
 | 3 | *(proposé à l'étape 0, à confirmer)* Pagination par **curseur** : défaut 20, maximum 100, une `limit` plus grande est **plafonnée**. | Un curseur reste rapide quel que soit le volume (5 000 ou 5 millions), alors qu'`OFFSET` relit toutes les lignes sautées. | Numéro de page / `OFFSET`. Refuser une `limit` trop grande (plafonner est plus simple pour le client). |
 | 4 | *(proposé à l'étape 0, à confirmer)* Clé d'idempotence générée par le **client**, dans l'en-tête `Idempotency-Key`, obligatoire. | | |

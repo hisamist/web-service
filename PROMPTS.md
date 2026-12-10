@@ -17,3 +17,12 @@
 **Ce qu'elle a bien fait :**
 
 **Ce qu'on a dû corriger, et pourquoi :**
+
+## Étape 2
+
+**Ce qu'on a demandé à l'IA :**
+> Nous poser les questions à trancher pour les erreurs (Q1 à Q10, D5), puis, après nos choix : modifier d'abord `openapi.yaml` (Problem Details, 422 pour un objet cité dans le corps, 405, 415), écrire les décisions dans DECISIONS.md, proposer la liste des tests, et après notre validation des 26 cas, les écrire en TDD et montrer qu'ils échouent.
+
+**Ce qu'elle a bien fait :**
+
+**Ce qu'on a dû corriger, et pourquoi :**
