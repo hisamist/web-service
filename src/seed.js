@@ -98,6 +98,14 @@ export function seed(db) {
       for (const l of lignes) insertLigne.run(o, l.plat.id, l.plat.name, l.qte, l.plat.prix);
       if (payee) insertPaiement.run(o, total, date);
     }
+
+    // Étape 7 : codes promo de démo (aucun appel au générateur aléatoire : le reste du seed ne change pas).
+    db.exec(`
+      INSERT INTO promo_codes (code, type, value, valid_from, valid_until) VALUES
+        ('BIENVENUE10', 'percent', 10,  '2026-01-01T00:00:00Z', '2099-12-31T23:59:59Z'), -- -10 %
+        ('MOINS5',      'amount',  500, '2026-01-01T00:00:00Z', '2099-12-31T23:59:59Z'), -- -5,00 €
+        ('NOEL2025',    'percent', 20,  '2025-12-01T00:00:00Z', '2025-12-31T23:59:59Z'); -- expiré
+    `);
   })();
 }
 
@@ -112,6 +120,7 @@ if (import.meta.main) {
   const count = (t) => db.query(`SELECT COUNT(*) AS n FROM ${t}`).get().n;
   console.log(
     `Base ${path} prête : ${count("restaurants")} restaurants, ${count("menu_items")} plats, ` +
-      `${count("users")} utilisateurs, ${count("orders")} commandes, ${count("payments")} paiements.`,
+      `${count("users")} utilisateurs, ${count("orders")} commandes, ${count("payments")} paiements, ` +
+      `${count("promo_codes")} codes promo.`,
   );
 }

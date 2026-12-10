@@ -95,7 +95,18 @@ function erreursCommande(corps) {
         errors.push({ field: `items[${i}].quantity`, detail: "doit être un entier entre 1 et 50" });
     });
 
+  // Étape 7 : promoCode est facultatif ; s'il est là, une chaîne de 1 à 50 caractères.
+  if (corps.promoCode !== undefined && !(typeof corps.promoCode === "string" && corps.promoCode.length >= 1 && corps.promoCode.length <= 50))
+    errors.push({ field: "promoCode", detail: "doit être une chaîne de 1 à 50 caractères (ou être absent)" });
+
   return errors;
+}
+
+// Étape 7, Q3 : réduction en centimes entiers. Pourcentage arrondi vers le bas (on n'accorde jamais
+// plus que la réduction annoncée) ; jamais plus que le sous-total (le total ne devient pas négatif).
+function calculerReduction(sousTotal, promo) {
+  const reduction = promo.type === "percent" ? Math.floor((sousTotal * promo.value) / 100) : promo.value;
+  return Math.min(reduction, sousTotal);
 }
 
 // Règles du corps de paiement (schéma PaymentRequest du contrat).
@@ -144,6 +155,13 @@ const toOrder = (o, lignes) => ({
   totalCents: o.total_cents,
   currency: o.currency,
   createdAt: o.created_at,
+  // Étape 7, Q6 : ces champs n'existent que si un code promo a été utilisé. Sans code,
+  // la réponse est exactement celle d'avant (les 40 000 applis installées ne voient rien changer).
+  ...(o.promo_code !== null && {
+    promoCode: o.promo_code,
+    subtotalCents: o.subtotal_cents,
+    discountCents: o.discount_cents,
+  }),
 });
 
 const toPayment = (p) => ({
@@ -190,9 +208,12 @@ export function createApp(
     profil: db.prepare("SELECT id, first_name, created_at FROM users WHERE id = ?"),
     plat: db.prepare("SELECT id, name, price_cents FROM menu_items WHERE id = ? AND restaurant_id = ?"),
     insertCommande: db.prepare(
-      `INSERT INTO orders (restaurant_id, user_id, status, total_cents, currency, created_at)
-       VALUES (?, ?, 'pending', ?, 'EUR', ?) RETURNING *`,
+      `INSERT INTO orders (restaurant_id, user_id, status, total_cents, currency, created_at,
+                           subtotal_cents, discount_cents, promo_code)
+       VALUES (?, ?, 'pending', ?, 'EUR', ?, ?, ?, ?) RETURNING *`,
     ),
+    // Étape 7 : un code promo (déjà mis en majuscules par l'appelant).
+    codePromo: db.prepare("SELECT code, type, value, valid_from, valid_until FROM promo_codes WHERE code = ?"),
     insertLigne: db.prepare(
       `INSERT INTO order_items (order_id, menu_item_id, name, quantity, unit_price_cents)
        VALUES (?, ?, ?, ?, ?) RETURNING *`,
@@ -214,9 +235,20 @@ export function createApp(
   };
 
   // Transactions : la commande et ses lignes (ou le paiement et le statut) sont écrits ensemble, ou pas du tout.
-  const creerCommande = db.transaction((restaurantId, userId, lignes) => {
-    const total = lignes.reduce((s, l) => s + l.price_cents * l.quantity, 0);
-    const commande = sql.insertCommande.get(restaurantId, userId, total, isoNow());
+  // promo : la ligne de promo_codes, ou null sans code (alors les 3 colonnes de l'étape 7 restent NULL).
+  const creerCommande = db.transaction((restaurantId, userId, lignes, promo) => {
+    const sousTotal = lignes.reduce((s, l) => s + l.price_cents * l.quantity, 0);
+    const reduction = promo ? calculerReduction(sousTotal, promo) : 0;
+    const total = sousTotal - reduction; // Q2 : totalCents = montant à payer
+    const commande = sql.insertCommande.get(
+      restaurantId,
+      userId,
+      total,
+      isoNow(),
+      promo ? sousTotal : null,
+      promo ? reduction : null,
+      promo ? promo.code : null,
+    );
     const lignesEnBase = lignes.map((l) =>
       sql.insertLigne.get(commande.id, l.id, l.name, l.quantity, l.price_cents),
     );
@@ -371,7 +403,26 @@ export function createApp(
           lignes.push({ ...plat, quantity });
         }
 
-        const commande = creerCommande(restaurantId, corps.userId, lignes);
+        // Étape 7 : code promo facultatif. Inconnu ou hors de ses dates → 422, aucune commande créée (Q4).
+        let promo = null;
+        if (corps.promoCode !== undefined) {
+          const code = corps.promoCode.toUpperCase(); // insensible à la casse
+          promo = sql.codePromo.get(code);
+          const maintenant = isoNow(); // dates ISO 8601 UTC : comparables comme du texte
+          let raison = null;
+          if (!promo) raison = "n'existe pas";
+          else if (maintenant < promo.valid_from) raison = `n'est valable qu'à partir du ${promo.valid_from}`;
+          else if (maintenant > promo.valid_until) raison = `a expiré le ${promo.valid_until}`;
+          if (raison)
+            return problem(
+              422,
+              "PROMO_CODE_INVALID",
+              `Le code promo ${code} ${raison} : retirez-le ou utilisez un autre code.`,
+              { errors: [{ field: "promoCode", detail: raison }] },
+            );
+        }
+
+        const commande = creerCommande(restaurantId, corps.userId, lignes, promo);
         set.headers["location"] = `/v1/orders/${commande.id}`;
         return status(201, commande);
       },
