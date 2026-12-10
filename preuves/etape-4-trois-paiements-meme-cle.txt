@@ -1,0 +1,46 @@
+# Étape 4 : le même paiement envoyé 3 fois avec la même Idempotency-Key
+# Commande 5001 créée juste avant (en attente). Paiements en base avant : 4025
+
+## Envoi 1
+$ curl -i -X POST http://localhost:3000/v1/orders/5001/payments -H "Content-Type: application/json" -H "Idempotency-Key: 3f6c2a1e-8b4d-4c7a-9e21-5d0f7b8a1c34" -d '{"method":"card"}'
+
+HTTP/1.1 201 Created
+Content-Type: application/json;charset=utf-8
+
+{"id":4026,"orderId":5001,"amountCents":1294,"currency":"EUR","status":"succeeded","createdAt":"2026-12-10T12:53:13Z"}
+
+
+## Envoi 2
+$ curl -i -X POST http://localhost:3000/v1/orders/5001/payments -H "Content-Type: application/json" -H "Idempotency-Key: 3f6c2a1e-8b4d-4c7a-9e21-5d0f7b8a1c34" -d '{"method":"card"}'
+
+HTTP/1.1 201 Created
+Content-Type: application/json;charset=utf-8
+
+{"id":4026,"orderId":5001,"amountCents":1294,"currency":"EUR","status":"succeeded","createdAt":"2026-12-10T12:53:13Z"}
+
+
+## Envoi 3
+$ curl -i -X POST http://localhost:3000/v1/orders/5001/payments -H "Content-Type: application/json" -H "Idempotency-Key: 3f6c2a1e-8b4d-4c7a-9e21-5d0f7b8a1c34" -d '{"method":"card"}'
+
+HTTP/1.1 201 Created
+Content-Type: application/json;charset=utf-8
+
+{"id":4026,"orderId":5001,"amountCents":1294,"currency":"EUR","status":"succeeded","createdAt":"2026-12-10T12:53:13Z"}
+
+
+## Table payments après les 3 envois
+$ SELECT * FROM payments WHERE order_id = 5001;
+┌───┬──────┬──────────┬──────────────┬──────────┬───────────┬──────────────────────┐
+│   │ id   │ order_id │ amount_cents │ currency │ status    │ created_at           │
+├───┼──────┼──────────┼──────────────┼──────────┼───────────┼──────────────────────┤
+│ 0 │ 4026 │ 5001     │ 1294         │ EUR      │ succeeded │ 2026-12-10T12:53:13Z │
+└───┴──────┴──────────┴──────────────┴──────────┴───────────┴──────────────────────┘
+Paiements en base : 4025 avant → 4026 après (+1)
+Statut de la commande 5001 : paid
+
+$ SELECT key, status_code, created_at FROM idempotency_keys;
+┌───┬──────────────────────────────────────┬─────────────┬──────────────────────┐
+│   │ key                                  │ status_code │ created_at           │
+├───┼──────────────────────────────────────┼─────────────┼──────────────────────┤
+│ 0 │ 3f6c2a1e-8b4d-4c7a-9e21-5d0f7b8a1c34 │ 201         │ 2026-12-10T12:53:13Z │
+└───┴──────────────────────────────────────┴─────────────┴──────────────────────┘

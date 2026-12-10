@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { Elysia } from "elysia";
 import { problem, validationFailed } from "./problems.js";
 
@@ -6,6 +7,33 @@ const MAX_LIMIT = 50; // étape 3 (Q2) : 50 au maximum, une demande plus grande 
 
 // Date ISO 8601 UTC sans millisecondes : "2026-11-20T18:30:00Z"
 const isoNow = () => new Date().toISOString().replace(/\.\d{3}Z$/, "Z");
+
+// ---------------------------------------------------------------------------
+// Idempotence du paiement (étape 4)
+// ---------------------------------------------------------------------------
+const CLE_MAX = 255; // Q8 : une clé de 1 à 255 caractères (contrat)
+const DUREE_CLE_MS = 24 * 3600 * 1000; // Q3 : une clé est conservée 24 heures
+
+// Date limite : une clé créée avant ce moment est traitée comme inconnue.
+const limiteConservation = () => new Date(Date.now() - DUREE_CLE_MS).toISOString().replace(/\.\d{3}Z$/, "Z");
+
+// JSON avec les champs triés : { "b":1, "a":2 } et {"a":2,"b":1} donnent le même texte.
+function jsonCanonique(valeur) {
+  if (Array.isArray(valeur)) return `[${valeur.map(jsonCanonique).join(",")}]`;
+  if (valeur !== null && typeof valeur === "object")
+    return `{${Object.keys(valeur).sort().map((k) => `${JSON.stringify(k)}:${jsonCanonique(valeur[k])}`).join(",")}}`;
+  return JSON.stringify(valeur);
+}
+
+// Q4 : empreinte d'une requête de paiement = commande + corps relu (indépendant des espaces
+// et de l'ordre des champs). SHA-256 (module crypto intégré) donne un texte court et de taille fixe.
+const empreinte = (orderId, corps) =>
+  createHash("sha256").update(`${orderId}|${jsonCanonique(corps)}`).digest("hex");
+
+// Réponse JSON construite à partir d'un texte déjà prêt : le premier envoi et les rejeux
+// passent par ici, donc ils renvoient exactement les mêmes octets et les mêmes en-têtes (Q5).
+const reponseJson = (status, texte) =>
+  new Response(texte, { status, headers: { "content-type": "application/json;charset=utf-8" } });
 
 // ---------------------------------------------------------------------------
 // Lecture et validation des entrées.
@@ -161,6 +189,15 @@ export function createApp(db) {
        VALUES (?, ?, ?, 'succeeded', ?) RETURNING *`,
     ),
     marquerPayee: db.prepare("UPDATE orders SET status = 'paid' WHERE id = ?"),
+    // Clé d'idempotence encore valable (créée il y a moins de 24 h). Dates ISO UTC : comparables comme du texte.
+    cleValable: db.prepare(
+      "SELECT fingerprint, status_code, response_body FROM idempotency_keys WHERE key = ? AND created_at > ?",
+    ),
+    // INSERT OR REPLACE : une clé expirée encore présente est remplacée par la nouvelle.
+    enregistrerCle: db.prepare(
+      `INSERT OR REPLACE INTO idempotency_keys (key, fingerprint, status_code, response_body, created_at)
+       VALUES (?, ?, ?, ?, ?)`,
+    ),
   };
 
   // Transactions : la commande et ses lignes (ou le paiement et le statut) sont écrits ensemble, ou pas du tout.
@@ -173,10 +210,34 @@ export function createApp(db) {
     return toOrder(commande, lignesEnBase);
   });
 
-  const payerCommande = db.transaction((commande) => {
+  // Paiement idempotent (étape 4). Tout se passe dans UNE transaction, sans await à l'intérieur (Q7) :
+  // - deux envois simultanés ne peuvent pas s'entremêler (le code est synchrone du début à la fin) ;
+  // - une panne à n'importe quel moment annule tout : ni paiement fantôme, ni clé enregistrée.
+  const payerUneFois = db.transaction((cle, empreinteRequete, orderId) => {
+    // 1. Clé déjà vue (moins de 24 h) ?
+    const connue = sql.cleValable.get(cle, limiteConservation());
+    if (connue) {
+      if (connue.fingerprint !== empreinteRequete)
+        return problem(
+          422,
+          "IDEMPOTENCY_KEY_REUSED",
+          "Cette Idempotency-Key a déjà été utilisée pour une autre requête : générez une nouvelle clé pour ce paiement.",
+        );
+      return reponseJson(connue.status_code, connue.response_body); // Q5 : la réponse d'origine, telle quelle
+    }
+
+    // 2. Clé nouvelle : existence, puis état de la commande (erreurs non mémorisées, Q6).
+    const commande = sql.commande.get(orderId);
+    if (!commande) return problem(404, "ORDER_NOT_FOUND", `La commande ${orderId} n'existe pas.`);
+    if (commande.status === "paid")
+      return problem(409, "ORDER_ALREADY_PAID", `La commande ${orderId} est déjà payée.`);
+
+    // 3. Paiement, commande payée et clé enregistrée : tout ou rien.
     const paiement = sql.insertPaiement.get(commande.id, commande.total_cents, commande.currency, isoNow());
     sql.marquerPayee.run(commande.id);
-    return toPayment(paiement);
+    const corpsReponse = JSON.stringify(toPayment(paiement));
+    sql.enregistrerCle.run(cle, empreinteRequete, 201, corpsReponse, isoNow());
+    return reponseJson(201, corpsReponse);
   });
 
   // Méthodes acceptées par une URL, calculées depuis les routes déclarées (pour le 405 + Allow).
@@ -288,27 +349,29 @@ export function createApp(db) {
       { parse: "none" }, // on lit le corps nous-mêmes (lireCorpsJson) pour respecter l'ordre de Q9
     )
 
-    // 4. Payer une commande (D2 : paiement simple ; le rejeu avec la même clé arrive à l'étape 4)
+    // 4. Payer une commande, une seule fois par Idempotency-Key (étape 4)
     .post(
       "/orders/:orderId/payments",
-      async ({ params, request, headers, status }) => {
-        // Forme de la requête
+      async ({ params, request, headers }) => {
+        // Forme de la requête (Q9) : aucune lecture de la base tant qu'elle n'est pas valide.
         const orderId = parseId(params.orderId);
         if (orderId === null) return idInvalide(params.orderId);
         const { corps, erreur } = await lireCorpsJson(request);
         if (erreur) return erreur;
-        if (!headers["idempotency-key"])
+        const cle = headers["idempotency-key"];
+        if (!cle)
           return problem(400, "IDEMPOTENCY_KEY_REQUIRED", "L'en-tête Idempotency-Key est obligatoire pour payer une commande.");
+        if (cle.length > CLE_MAX)
+          return problem(
+            400,
+            "INVALID_IDEMPOTENCY_KEY",
+            `L'en-tête Idempotency-Key doit faire au plus ${CLE_MAX} caractères (reçu : ${cle.length}).`,
+          );
         const errors = erreursPaiement(corps);
         if (errors.length > 0) return validationFailed(errors);
 
-        // Existence, puis état
-        const commande = sql.commande.get(orderId);
-        if (!commande) return problem(404, "ORDER_NOT_FOUND", `La commande ${orderId} n'existe pas.`);
-        if (commande.status === "paid")
-          return problem(409, "ORDER_ALREADY_PAID", `La commande ${orderId} est déjà payée.`);
-
-        return status(201, payerCommande(commande));
+        // Rejeu, existence, état et paiement : dans une seule transaction.
+        return payerUneFois(cle, empreinte(orderId, corps), orderId);
       },
       { parse: "none" },
     )

@@ -54,6 +54,16 @@ CREATE TABLE IF NOT EXISTS payments (
   status        TEXT NOT NULL,
   created_at    TEXT NOT NULL
 );
+
+-- Étape 4 : clés d'idempotence des paiements, avec la réponse renvoyée la première fois.
+-- La clé est la clé primaire : la base refuse elle-même deux lignes pour la même clé.
+CREATE TABLE IF NOT EXISTS idempotency_keys (
+  key            TEXT PRIMARY KEY,      -- en-tête Idempotency-Key envoyé par le client
+  fingerprint    TEXT NOT NULL,         -- empreinte de la requête (commande + corps)
+  status_code    INTEGER NOT NULL,      -- statut renvoyé (seuls les 201 sont mémorisés)
+  response_body  TEXT NOT NULL,         -- corps renvoyé, rejoué tel quel
+  created_at     TEXT NOT NULL          -- ISO 8601 UTC ; une clé de plus de 24 h est oubliée
+);
 `;
 
 // Ouvre (ou crée) la base et applique le schéma. ":memory:" pour les tests.
