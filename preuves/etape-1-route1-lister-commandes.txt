@@ -1,0 +1,7 @@
+$ curl -i "http://localhost:3000/v1/orders?limit=3"
+
+HTTP/1.1 200 OK
+Content-Type: application/json;charset=utf-8
+
+{"data":[{"id":5000,"restaurantId":8,"status":"paid","totalCents":6957,"currency":"EUR","createdAt":"2026-12-01T00:00:00Z"},{"id":4999,"restaurantId":16,"status":"paid","totalCents":2635,"currency":"EUR","createdAt":"2026-11-30T22:14:52Z"},{"id":4998,"restaurantId":18,"status":"pending","totalCents":3962,"currency":"EUR","createdAt":"2026-11-30T20:29:45Z"}],"nextCursor":"eyJpZCI6NDk5OH0"}
+

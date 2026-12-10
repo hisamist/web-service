@@ -1,0 +1,2 @@
+$ bun run seed
+Base miamzy.db prête : 20 restaurants, 200 plats, 200 utilisateurs, 5000 commandes, 4025 paiements.
