@@ -2,7 +2,7 @@ import { Elysia } from "elysia";
 import { problem, validationFailed } from "./problems.js";
 
 const DEFAULT_LIMIT = 20; // contrat : 20 par défaut
-const MAX_LIMIT = 100; // contrat : 100 au maximum (valeur à confirmer à l'étape 3)
+const MAX_LIMIT = 50; // étape 3 (Q2) : 50 au maximum, une demande plus grande est plafonnée
 
 // Date ISO 8601 UTC sans millisecondes : "2026-11-20T18:30:00Z"
 const isoNow = () => new Date().toISOString().replace(/\.\d{3}Z$/, "Z");
@@ -235,6 +235,7 @@ export function createApp(db) {
       const page = lignes.slice(0, limit);
       return {
         data: page.map(toOrderSummary),
+        limit, // étape 3 (Q4) : la taille réellement appliquée, pour que le client voie le plafond
         nextCursor: ilResteUnePage ? encodeCursor(page.at(-1).id) : null,
       };
     })
