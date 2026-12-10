@@ -15,7 +15,9 @@ export const LEA = {
   passwordHash: "$2b$10$abcdefghijklmnopqrstuuFakeHashForTestsOnly000000000000",
 };
 
-export function makeTestApp() {
+// options : passées à createApp (étape 6 : limite, fenêtre, horloge, identification du client).
+// avantApp(db) : appelée après l'insertion des données et avant createApp (ex. poser un espion).
+export function makeTestApp(options = {}, { avantApp } = {}) {
   const db = openDb(":memory:");
   db.exec(`
     INSERT INTO restaurants (id, name, created_at) VALUES
@@ -44,7 +46,8 @@ export function makeTestApp() {
     INSERT INTO payments (order_id, amount_cents, currency, status, created_at) VALUES
       (1, 1540, 'EUR', 'succeeded', '2026-11-01T12:05:00Z');
   `);
-  return { db, app: createApp(db) };
+  avantApp?.(db);
+  return { db, app: createApp(db, options) };
 }
 
 // Envoie une requête à l'app sans serveur réseau (app.handle).

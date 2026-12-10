@@ -22,6 +22,11 @@ info:
       `404 NOT_FOUND` pour une route inconnue, `405 METHOD_NOT_ALLOWED` (avec l'en-tête `Allow`)
       pour une méthode non prévue sur une route existante, `500 INTERNAL_ERROR` pour une erreur
       imprévue (sans détail interne).
+    - **Limitation de débit** : au plus **100 requêtes par minute et par adresse IP**, toutes routes
+      `/v1` confondues (fenêtre fixe : le compteur repart de zéro à chaque nouvelle minute).
+      Toute réponse porte `RateLimit-Limit` (la limite) et `RateLimit-Remaining` (requêtes restantes
+      dans la minute). Au-delà : `429 RATE_LIMITED` avec `Retry-After` (secondes avant la minute
+      suivante). Une requête refusée n'est pas traitée (aucun accès à la base).
     - **Authentification** : aucune pour l'instant (bloc 2).
 servers:
   - url: http://localhost:3000
@@ -430,13 +435,27 @@ components:
             detail: "Une erreur imprévue est survenue. Réessayez plus tard."
             code: INTERNAL_ERROR
     TooManyRequests:
-      description: Trop de requêtes. Réessayer après le délai indiqué.
+      description: |
+        Plus de 100 requêtes dans la minute pour cette adresse IP. Réessayer après le délai
+        indiqué par `Retry-After`. Les autres clients ne sont pas concernés.
       headers:
         Retry-After:
-          description: Nombre de secondes à attendre avant de réessayer.
+          description: Nombre de secondes à attendre avant de réessayer (début de la minute suivante).
           schema:
             type: integer
+            minimum: 1
             example: 30
+        RateLimit-Limit:
+          description: Nombre de requêtes autorisées par minute (présent sur toutes les réponses).
+          schema:
+            type: integer
+            example: 100
+        RateLimit-Remaining:
+          description: Requêtes restantes dans la minute en cours (présent sur toutes les réponses ; 0 ici).
+          schema:
+            type: integer
+            minimum: 0
+            example: 0
       content:
         application/problem+json:
           schema:
