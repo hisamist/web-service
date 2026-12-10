@@ -1,0 +1,43 @@
+# Étape 8 : chaque protection retirée fait passer son test au rouge (puis le code est restauré)
+
+$ bun scripts/sabotage.js
+
+1. Double paiement (idempotence)
+   sabotage : on ne cherche plus la clé d'idempotence déjà vue (src/app.js)
+   avant le sabotage : test VERT
+   après le sabotage : test ROUGE ✔ (la protection est bien gardée)
+   code restauré
+
+2. Liste plafonnée
+   sabotage : on ne plafonne plus limit à 50 (src/app.js)
+   avant le sabotage : test VERT
+   après le sabotage : test ROUGE ✔ (la protection est bien gardée)
+   code restauré
+
+3. Profil sans fuite
+   sabotage : SELECT * sur users et la ligne de base renvoyée telle quelle (sans liste blanche) (src/app.js)
+   avant le sabotage : test VERT
+   après le sabotage : test ROUGE ✔ (la protection est bien gardée)
+   code restauré
+
+4. 404 sur une commande inexistante
+   sabotage : on ne vérifie plus que la commande existe (src/app.js)
+   avant le sabotage : test VERT
+   après le sabotage : test ROUGE ✔ (la protection est bien gardée)
+   code restauré
+
+5. Limite de débit (429)
+   sabotage : toute requête est autorisée, quel que soit le compteur (src/limiteDebit.js)
+   avant le sabotage : test VERT
+   après le sabotage : test ROUGE ✔ (la protection est bien gardée)
+   code restauré
+
+6. Sans code promo, comme avant
+   sabotage : les champs du code promo sont toujours ajoutés (à null) (src/app.js)
+   avant le sabotage : test VERT
+   après le sabotage : test ROUGE ✔ (la protection est bien gardée)
+   code restauré
+
+6/6 protections gardées par un test qui devient rouge quand on les retire.
+
+$ git status --short src/   # (vide : le code est intact)

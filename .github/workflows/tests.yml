@@ -1,0 +1,25 @@
+# Étape 8 (règle 9 du cours) : les tests sont lancés automatiquement à chaque push et à chaque pull request.
+name: tests
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  bun-test:
+    runs-on: ubuntu-latest
+    steps:
+      # Récupère le code du dépôt sur la machine de GitHub.
+      - uses: actions/checkout@v4
+
+      # Installe Bun, en version FIGÉE : la même que sur nos machines (Q4).
+      # Une nouvelle version de Bun ne peut donc pas casser la CI sans qu'on ait touché au code.
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.2.23
+
+      # Installe exactement les versions du fichier bun.lock (échoue s'il n'est pas à jour).
+      - run: bun install --frozen-lockfile
+
+      # Les 80+ tests, avec une base SQLite en mémoire : aucun serveur, aucune base à préparer.
+      - run: bun test
