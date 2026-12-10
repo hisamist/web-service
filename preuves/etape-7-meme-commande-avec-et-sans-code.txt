@@ -1,0 +1,40 @@
+# Étape 7 : la même commande, sans puis avec code promo (contrat 1.1.0, pas de v2)
+# Même restaurant (3), même utilisateur (42), même panier : 2 × plat 21 + 1 × plat 22.
+
+## A. SANS code promo : exactement comme avant (8 champs, aucun nouveau)
+$ curl -i -X POST http://localhost:3000/v1/restaurants/3/orders -H "Content-Type: application/json" -d '{"userId":42,"items":[{"menuItemId":21,"quantity":2},{"menuItemId":22,"quantity":1}]}'
+
+HTTP/1.1 201 Created
+Location: /v1/orders/5001
+Content-Type: application/json;charset=utf-8
+
+{"id":5001,"restaurantId":3,"userId":42,"status":"pending","items":[{"menuItemId":21,"name":"Maki saumon","quantity":2,"unitPriceCents":302},{"menuItemId":22,"name":"Falafel","quantity":1,"unitPriceCents":690}],"totalCents":1294,"currency":"EUR","createdAt":"2026-12-10T14:56:55Z"}
+
+
+## B. AVEC code promo BIENVENUE10 (-10 %) : 3 champs ajoutés, totalCents = montant à payer
+$ curl -i -X POST http://localhost:3000/v1/restaurants/3/orders -H "Content-Type: application/json" -d '{"userId":42,"items":[{"menuItemId":21,"quantity":2},{"menuItemId":22,"quantity":1}],"promoCode":"BIENVENUE10"}'
+
+HTTP/1.1 201 Created
+Location: /v1/orders/5002
+Content-Type: application/json;charset=utf-8
+
+{"id":5002,"restaurantId":3,"userId":42,"status":"pending","items":[{"menuItemId":21,"name":"Maki saumon","quantity":2,"unitPriceCents":302},{"menuItemId":22,"name":"Falafel","quantity":1,"unitPriceCents":690}],"totalCents":1165,"currency":"EUR","createdAt":"2026-12-10T14:56:55Z","promoCode":"BIENVENUE10","subtotalCents":1294,"discountCents":129}
+
+
+## C. Code expiré : 422, aucune commande créée
+$ ... -d '{ ..., "promoCode": "NOEL2025" }'
+
+HTTP/1.1 422 Unprocessable Entity
+Content-Type: application/problem+json
+
+{"type":"/problems/promo-code-invalid","title":"Code promo invalide","status":422,"detail":"Le code promo NOEL2025 a expiré le 2025-12-31T23:59:59Z : retirez-le ou utilisez un autre code.","code":"PROMO_CODE_INVALID","errors":[{"field":"promoCode","detail":"a expiré le 2025-12-31T23:59:59Z"}]}
+
+
+## D. En base
+┌───┬──────┬─────────────┬────────────────┬────────────────┬─────────────┐
+│   │ id   │ total_cents │ subtotal_cents │ discount_cents │ promo_code  │
+├───┼──────┼─────────────┼────────────────┼────────────────┼─────────────┤
+│ 0 │ 5001 │ 1294        │ null           │ null           │ null        │
+│ 1 │ 5002 │ 1165        │ 1294           │ 129            │ BIENVENUE10 │
+└───┴──────┴─────────────┴────────────────┴────────────────┴─────────────┘
+Commandes en base : 5002 (5000 du seed + 2 ; le code expiré n en a créé aucune)

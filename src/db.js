@@ -64,12 +64,41 @@ CREATE TABLE IF NOT EXISTS idempotency_keys (
   response_body  TEXT NOT NULL,         -- corps renvoyé, rejoué tel quel
   created_at     TEXT NOT NULL          -- ISO 8601 UTC ; une clé de plus de 24 h est oubliée
 );
+
+-- Étape 7 : codes promo. Un pourcentage (value = 10 pour -10 %) ou un montant fixe en centimes.
+CREATE TABLE IF NOT EXISTS promo_codes (
+  code         TEXT PRIMARY KEY,                               -- toujours en majuscules
+  type         TEXT NOT NULL CHECK (type IN ('percent', 'amount')),
+  value        INTEGER NOT NULL CHECK (value > 0),
+  valid_from   TEXT NOT NULL,                                  -- ISO 8601 UTC
+  valid_until  TEXT NOT NULL                                   -- ISO 8601 UTC
+);
 `;
+
+// Étape 7 : colonnes ajoutées à orders, FACULTATIVES (NULL = commande sans code promo).
+// CREATE TABLE IF NOT EXISTS ne modifie pas une table qui existe déjà (ex. votre miamzy.db) :
+// on ajoute donc chaque colonne manquante avec ALTER TABLE. Les commandes existantes ne changent pas.
+const COLONNES_AJOUTEES = {
+  orders: {
+    subtotal_cents: "INTEGER", // somme des lignes avant réduction
+    discount_cents: "INTEGER", // réduction appliquée
+    promo_code: "TEXT", // code utilisé
+  },
+};
+
+function ajouterColonnesManquantes(db) {
+  for (const [table, colonnes] of Object.entries(COLONNES_AJOUTEES)) {
+    const existantes = db.query(`PRAGMA table_info(${table})`).all().map((c) => c.name);
+    for (const [nom, type] of Object.entries(colonnes))
+      if (!existantes.includes(nom)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${nom} ${type}`);
+  }
+}
 
 // Ouvre (ou crée) la base et applique le schéma. ":memory:" pour les tests.
 export function openDb(path = process.env.DB_PATH ?? "miamzy.db") {
   const db = new Database(path, { create: true });
   db.exec("PRAGMA foreign_keys = ON;");
   db.exec(SCHEMA);
+  ajouterColonnesManquantes(db);
   return db;
 }

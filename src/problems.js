@@ -22,6 +22,7 @@ const TITRES = {
   ORDER_ALREADY_PAID: "Commande déjà payée",
   INTERNAL_ERROR: "Erreur interne",
   RATE_LIMITED: "Trop de requêtes",
+  PROMO_CODE_INVALID: "Code promo invalide",
 };
 
 // "ORDER_NOT_FOUND" → "/problems/order-not-found" (décision Q1 : chemin relatif)

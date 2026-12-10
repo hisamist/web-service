@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: API Miamzy
-  version: 1.0.0
+  version: 1.1.0  # étape 7 : ajout du code promo (SemVer mineure = non cassant)
   description: |
     API de la startup de livraison de repas Miamzy.
 
@@ -127,6 +127,15 @@ paths:
       description: |
         Crée une commande au statut `pending`. Le serveur calcule les prix à partir
         du menu du restaurant : le client n'envoie jamais de prix.
+
+        **Code promo (ajout non cassant, sans v2)** : le champ `promoCode` est facultatif.
+        - Sans `promoCode`, la commande et la réponse sont **exactement** celles d'avant
+          (aucun nouveau champ dans la réponse).
+        - Avec un code valide (insensible à la casse) : `subtotalCents` = somme des lignes,
+          `discountCents` = réduction (pourcentage arrondi à l'euro-centime inférieur, ou montant fixe,
+          jamais plus que le sous-total), et `totalCents` = **montant à payer** =
+          `subtotalCents - discountCents`. Le paiement débite `totalCents`.
+        - Code inconnu ou expiré : `422 PROMO_CODE_INVALID`, aucune commande créée.
       operationId: createOrder
       parameters:
         - name: restaurantId
@@ -141,13 +150,24 @@ paths:
           application/json:
             schema:
               $ref: '#/components/schemas/CreateOrderRequest'
-            example:
-              userId: 42
-              items:
-                - menuItemId: 7
-                  quantity: 2
-                - menuItemId: 12
-                  quantity: 1
+            examples:
+              sansCode:
+                summary: Sans code promo (comme avant)
+                value:
+                  userId: 42
+                  items:
+                    - menuItemId: 7
+                      quantity: 2
+                    - menuItemId: 12
+                      quantity: 1
+              avecCode:
+                summary: Avec un code promo
+                value:
+                  userId: 42
+                  items:
+                    - menuItemId: 7
+                      quantity: 2
+                  promoCode: BIENVENUE10
       responses:
         '201':
           description: Commande créée.
@@ -192,7 +212,9 @@ paths:
             JSON lisible mais commande impossible :
             - `VALIDATION_FAILED` : champ manquant ou de mauvais type, panier vide, quantité hors de 1 à 50 ;
             - `USER_NOT_FOUND` : l'utilisateur cité dans `userId` n'existe pas ;
-            - `MENU_ITEM_NOT_FOUND` : un plat de `items` n'existe pas ou appartient à un autre restaurant.
+            - `MENU_ITEM_NOT_FOUND` : un plat de `items` n'existe pas ou appartient à un autre restaurant ;
+            - `PROMO_CODE_INVALID` : le `promoCode` n'existe pas, ou n'est pas valable à cette date
+              (pas encore commencé ou expiré). Retirer le code ou en utiliser un autre.
           content:
             application/problem+json:
               schema:
@@ -217,6 +239,17 @@ paths:
                     status: 422
                     detail: "Le plat 999 n'existe pas dans le restaurant 3."
                     code: MENU_ITEM_NOT_FOUND
+                codePromoInvalide:
+                  summary: Code promo expiré
+                  value:
+                    type: /problems/promo-code-invalid
+                    title: Code promo invalide
+                    status: 422
+                    detail: "Le code promo NOEL2025 a expiré le 2025-12-31T23:59:59Z : retirez-le ou utilisez un autre code."
+                    code: PROMO_CODE_INVALID
+                    errors:
+                      - field: promoCode
+                        detail: "a expiré le 2025-12-31T23:59:59Z"
         '429':
           $ref: '#/components/responses/TooManyRequests'
 
@@ -551,7 +584,9 @@ components:
             $ref: '#/components/schemas/OrderItem'
         totalCents:
           type: integer
-          description: Total en centimes.
+          description: |
+            Montant à payer, en centimes. Sans code promo : somme des lignes (comme avant).
+            Avec un code promo : `subtotalCents - discountCents`.
           example: 2490
         currency:
           type: string
@@ -562,6 +597,19 @@ components:
           format: date-time
           description: Date de création, ISO 8601 UTC.
           example: '2026-11-20T18:30:00Z'
+        promoCode:
+          type: string
+          description: Ajout étape 7. Code promo appliqué (en majuscules). Absent si aucun code.
+          example: BIENVENUE10
+        subtotalCents:
+          type: integer
+          description: Ajout étape 7. Somme des lignes avant réduction, en centimes. Absent si aucun code.
+          example: 2766
+        discountCents:
+          type: integer
+          minimum: 0
+          description: Ajout étape 7. Réduction appliquée, en centimes. Absent si aucun code.
+          example: 276
 
     OrderSummary:
       type: object
@@ -622,6 +670,13 @@ components:
                 type: integer
                 minimum: 1
                 maximum: 50
+        promoCode:
+          type: string
+          minLength: 1
+          maxLength: 50
+          description: |
+            Ajout étape 7, facultatif. Code promo, insensible à la casse (ex. `bienvenue10` = `BIENVENUE10`).
+            Absent : commande au plein tarif, comportement identique à avant.
 
     PaymentRequest:
       type: object
