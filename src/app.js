@@ -1,4 +1,5 @@
-import { Elysia, t } from "elysia";
+import { Elysia } from "elysia";
+import { problem, validationFailed } from "./problems.js";
 
 const DEFAULT_LIMIT = 20; // contrat : 20 par défaut
 const MAX_LIMIT = 100; // contrat : 100 au maximum (valeur à confirmer à l'étape 3)
@@ -6,15 +7,75 @@ const MAX_LIMIT = 100; // contrat : 100 au maximum (valeur à confirmer à l'ét
 // Date ISO 8601 UTC sans millisecondes : "2026-11-20T18:30:00Z"
 const isoNow = () => new Date().toISOString().replace(/\.\d{3}Z$/, "Z");
 
-// Erreur au format actuel du contrat. Le format définitif (Problem Details) est choisi à l'étape 2.
-const erreur = (code, message) => ({ error: { code, message } });
+// ---------------------------------------------------------------------------
+// Lecture et validation des entrées.
+// Ordre des vérifications (décision Q9) : forme de la requête → existence → état.
+// Une requête invalide ne lit donc jamais la base.
+// ---------------------------------------------------------------------------
 
-// Identifiant de chemin : entier ≥ 1, sinon null.
-// On ne passe pas par t.Numeric d'Elysia : avec le routeur natif de Bun 1.2, l'objet params
-// est figé et la conversion d'Elysia plante en 500 (voir DECISIONS.md). On convertit donc nous-mêmes.
+// Entier ≥ 1 écrit en texte ("42"), sinon null.
+// On ne passe pas par t.Numeric d'Elysia sur params : avec le routeur natif de Bun 1.2,
+// l'objet params est figé et la conversion plante en 500 (voir DECISIONS.md).
 const parseId = (texte) => (/^[1-9]\d{0,15}$/.test(texte) ? Number(texte) : null);
-const idInvalide = (status) =>
-  status(400, erreur("INVALID_ID", "L'identifiant doit être un entier supérieur ou égal à 1."));
+
+const idInvalide = (texte) =>
+  problem(400, "INVALID_ID", `L'identifiant doit être un entier supérieur ou égal à 1 (reçu : ${texte}).`);
+
+// Lit le corps JSON d'un POST : 415 si ce n'est pas du JSON, 400 s'il est illisible.
+// Renvoie { corps } ou { erreur } (une réponse Problem Details prête à renvoyer).
+async function lireCorpsJson(request) {
+  const contentType = request.headers.get("content-type") ?? "";
+  if (!contentType.toLowerCase().startsWith("application/json")) {
+    return {
+      erreur: problem(
+        415,
+        "UNSUPPORTED_MEDIA_TYPE",
+        "Le corps doit être envoyé en JSON avec l'en-tête Content-Type: application/json.",
+      ),
+    };
+  }
+  const texte = await request.text();
+  try {
+    return { corps: JSON.parse(texte) }; // un corps vide ("") est aussi illisible
+  } catch {
+    return { erreur: problem(400, "MALFORMED_JSON", "Le corps de la requête n'est pas un JSON valide.") };
+  }
+}
+
+const estObjet = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
+const estEntierEntre = (v, min, max = Number.MAX_SAFE_INTEGER) => Number.isInteger(v) && v >= min && v <= max;
+
+// Règles du corps de création de commande (schéma CreateOrderRequest du contrat).
+// Renvoie la liste des champs fautifs, vide si tout va bien. Les champs inconnus (ex. totalCents) sont ignorés.
+function erreursCommande(corps) {
+  if (!estObjet(corps)) return [{ field: "body", detail: "doit être un objet JSON" }];
+  const errors = [];
+
+  if (corps.userId === undefined) errors.push({ field: "userId", detail: "est obligatoire" });
+  else if (!estEntierEntre(corps.userId, 1)) errors.push({ field: "userId", detail: "doit être un entier supérieur ou égal à 1" });
+
+  if (corps.items === undefined) errors.push({ field: "items", detail: "est obligatoire" });
+  else if (!Array.isArray(corps.items)) errors.push({ field: "items", detail: "doit être une liste de plats" });
+  else if (corps.items.length === 0) errors.push({ field: "items", detail: "doit contenir au moins 1 plat" });
+  else
+    corps.items.forEach((item, i) => {
+      if (!estObjet(item)) return errors.push({ field: `items[${i}]`, detail: "doit être un objet { menuItemId, quantity }" });
+      if (!estEntierEntre(item.menuItemId, 1))
+        errors.push({ field: `items[${i}].menuItemId`, detail: "doit être un entier supérieur ou égal à 1" });
+      if (!estEntierEntre(item.quantity, 1, 50))
+        errors.push({ field: `items[${i}].quantity`, detail: "doit être un entier entre 1 et 50" });
+    });
+
+  return errors;
+}
+
+// Règles du corps de paiement (schéma PaymentRequest du contrat).
+function erreursPaiement(corps) {
+  if (!estObjet(corps)) return [{ field: "body", detail: "doit être un objet JSON" }];
+  if (corps.method === undefined) return [{ field: "method", detail: 'est obligatoire (valeur acceptée : "card")' }];
+  if (corps.method !== "card") return [{ field: "method", detail: 'doit valoir "card"' }];
+  return [];
+}
 
 // Curseur opaque : base64url de { id } de la dernière commande de la page.
 const encodeCursor = (id) => Buffer.from(JSON.stringify({ id })).toString("base64url");
@@ -27,8 +88,10 @@ function decodeCursor(cursor) {
   }
 }
 
+// ---------------------------------------------------------------------------
 // DTO : chaque champ qui sort est choisi ici, un par un.
 // Une colonne ajoutée en base demain ne sortira pas par accident.
+// ---------------------------------------------------------------------------
 const toOrderSummary = (o) => ({
   id: o.id,
   restaurantId: o.restaurant_id,
@@ -116,122 +179,148 @@ export function createApp(db) {
     return toPayment(paiement);
   });
 
-  return (
-    new Elysia({ prefix: "/v1" })
-      // 1. Lister les commandes : la plus récente d'abord, pagination par curseur
-      .get(
-        "/orders",
-        ({ query, status }) => {
-          const limit = Math.min(query.limit ?? DEFAULT_LIMIT, MAX_LIMIT); // plafonnée, jamais refusée
-          let lignes;
-          if (query.cursor === undefined) {
-            lignes = sql.premierePage.all(limit + 1);
-          } else {
-            const apresId = decodeCursor(query.cursor);
-            if (apresId === null)
-              return status(400, erreur("INVALID_PARAMETER", "Le paramètre cursor est invalide."));
-            lignes = sql.pageSuivante.all(apresId, limit + 1);
-          }
-          const ilResteUnePage = lignes.length > limit;
-          const page = lignes.slice(0, limit);
-          return {
-            data: page.map(toOrderSummary),
-            nextCursor: ilResteUnePage ? encodeCursor(page.at(-1).id) : null,
-          };
-        },
-        {
-          // Dans la query, t.Numeric fonctionne (l'objet query n'est pas figé, contrairement à params).
-          query: t.Object({
-            limit: t.Optional(t.Numeric({ minimum: 1, multipleOf: 1 })),
-            cursor: t.Optional(t.String()),
-          }),
-        },
-      )
+  // Méthodes acceptées par une URL, calculées depuis les routes déclarées (pour le 405 + Allow).
+  const methodesAcceptees = (chemin) =>
+    app.routes
+      .filter((r) => new RegExp("^" + r.path.replace(/:[^/]+/g, "[^/]+") + "$").test(chemin))
+      .map((r) => r.method);
 
-      // 2. Consulter une commande
-      .get("/orders/:orderId", ({ params, status }) => {
-        const orderId = parseId(params.orderId);
-        if (orderId === null) return idInvalide(status);
+  const app = new Elysia({ prefix: "/v1" })
+    // Gestionnaire d'erreurs global : tout ce qui n'a pas été traité dans une route passe ici.
+    .onError(({ code, error, request }) => {
+      const { pathname } = new URL(request.url);
 
-        const commande = sql.commande.get(orderId);
-        if (!commande) return status(404, erreur("ORDER_NOT_FOUND", `La commande ${orderId} n'existe pas.`));
-        return toOrder(commande, sql.lignes.all(orderId));
-      })
+      if (code === "NOT_FOUND") {
+        // L'URL existe avec une autre méthode → 405 + Allow ; sinon la route n'existe pas → 404.
+        const methodes = methodesAcceptees(pathname);
+        if (methodes.length > 0) {
+          const allow = methodes.join(", ");
+          return problem(
+            405,
+            "METHOD_NOT_ALLOWED",
+            `La méthode ${request.method} n'est pas autorisée sur ${pathname}. Méthodes acceptées : ${allow}.`,
+            { headers: { allow } },
+          );
+        }
+        return problem(404, "NOT_FOUND", `La route ${request.method} ${pathname} n'existe pas.`);
+      }
 
-      // 3. Créer une commande dans un restaurant : 201 + Location, prix calculés par le serveur
-      .post(
-        "/restaurants/:restaurantId/orders",
-        ({ params, body, status, set }) => {
-          const restaurantId = parseId(params.restaurantId);
-          if (restaurantId === null) return idInvalide(status);
+      // Erreur imprévue : le détail reste dans les logs du serveur, jamais dans la réponse.
+      console.error(`[500] ${request.method} ${pathname}`, error);
+      return problem(500, "INTERNAL_ERROR", "Une erreur imprévue est survenue. Réessayez plus tard.");
+    })
 
-          if (!sql.restaurant.get(restaurantId))
-            return status(404, erreur("RESTAURANT_NOT_FOUND", `Le restaurant ${restaurantId} n'existe pas.`));
-          if (!sql.utilisateurExiste.get(body.userId))
-            return status(404, erreur("USER_NOT_FOUND", `L'utilisateur ${body.userId} n'existe pas.`));
+    // 1. Lister les commandes : la plus récente d'abord, pagination par curseur
+    .get("/orders", ({ query }) => {
+      let limit = DEFAULT_LIMIT;
+      if (query.limit !== undefined) {
+        if (!/^[1-9]\d*$/.test(query.limit))
+          return problem(400, "INVALID_PARAMETER", "Le paramètre limit doit être un entier supérieur ou égal à 1.", {
+            errors: [{ field: "limit", detail: "doit être un entier supérieur ou égal à 1" }],
+          });
+        limit = Math.min(Number(query.limit), MAX_LIMIT); // plafonnée, jamais refusée
+      }
 
-          // Le prix vient du menu, jamais du client (un totalCents envoyé est ignoré : test 8).
-          const lignes = [];
-          for (const { menuItemId, quantity } of body.items) {
-            const plat = sql.plat.get(menuItemId, restaurantId);
-            if (!plat)
-              return status(
-                404,
-                erreur("MENU_ITEM_NOT_FOUND", `Le plat ${menuItemId} n'existe pas dans le restaurant ${restaurantId}.`),
-              );
-            lignes.push({ ...plat, quantity });
-          }
+      let apresId = null;
+      if (query.cursor !== undefined) {
+        apresId = decodeCursor(query.cursor);
+        if (apresId === null)
+          return problem(400, "INVALID_PARAMETER", "Le paramètre cursor est invalide : renvoyez le nextCursor reçu.", {
+            errors: [{ field: "cursor", detail: "doit être un nextCursor renvoyé par l'API" }],
+          });
+      }
 
-          const commande = creerCommande(restaurantId, body.userId, lignes);
-          set.headers["location"] = `/v1/orders/${commande.id}`;
-          return status(201, commande);
-        },
-        {
-          // Schéma du contrat (CreateOrderRequest). Les champs inconnus (ex. totalCents) sont retirés par Elysia.
-          body: t.Object({
-            userId: t.Integer({ minimum: 1 }),
-            items: t.Array(
-              t.Object({
-                menuItemId: t.Integer({ minimum: 1 }),
-                quantity: t.Integer({ minimum: 1, maximum: 50 }),
-              }),
-              { minItems: 1 },
-            ),
-          }),
-        },
-      )
+      const lignes = apresId === null ? sql.premierePage.all(limit + 1) : sql.pageSuivante.all(apresId, limit + 1);
+      const ilResteUnePage = lignes.length > limit;
+      const page = lignes.slice(0, limit);
+      return {
+        data: page.map(toOrderSummary),
+        nextCursor: ilResteUnePage ? encodeCursor(page.at(-1).id) : null,
+      };
+    })
 
-      // 4. Payer une commande (D2 : paiement simple ; le rejeu avec la même clé arrive à l'étape 4)
-      .post(
-        "/orders/:orderId/payments",
-        ({ params, headers, status }) => {
-          const orderId = parseId(params.orderId);
-          if (orderId === null) return idInvalide(status);
+    // 2. Consulter une commande
+    .get("/orders/:orderId", ({ params }) => {
+      const orderId = parseId(params.orderId);
+      if (orderId === null) return idInvalide(params.orderId);
 
-          if (!headers["idempotency-key"])
-            return status(
-              400,
-              erreur("IDEMPOTENCY_KEY_REQUIRED", "L'en-tête Idempotency-Key est obligatoire pour payer une commande."),
+      const commande = sql.commande.get(orderId);
+      if (!commande) return problem(404, "ORDER_NOT_FOUND", `La commande ${orderId} n'existe pas.`);
+      return toOrder(commande, sql.lignes.all(orderId));
+    })
+
+    // 3. Créer une commande dans un restaurant : 201 + Location, prix calculés par le serveur
+    .post(
+      "/restaurants/:restaurantId/orders",
+      async ({ params, request, status, set }) => {
+        // Forme de la requête
+        const restaurantId = parseId(params.restaurantId);
+        if (restaurantId === null) return idInvalide(params.restaurantId);
+        const { corps, erreur } = await lireCorpsJson(request);
+        if (erreur) return erreur;
+        const errors = erreursCommande(corps);
+        if (errors.length > 0) return validationFailed(errors);
+
+        // Existence : le restaurant de l'URL (404), puis les objets cités dans le corps (422, décision Q3)
+        if (!sql.restaurant.get(restaurantId))
+          return problem(404, "RESTAURANT_NOT_FOUND", `Le restaurant ${restaurantId} n'existe pas.`);
+        if (!sql.utilisateurExiste.get(corps.userId))
+          return problem(422, "USER_NOT_FOUND", `L'utilisateur ${corps.userId} n'existe pas : vérifiez userId.`);
+
+        // Le prix vient du menu, jamais du client (un totalCents envoyé est ignoré).
+        const lignes = [];
+        for (const { menuItemId, quantity } of corps.items) {
+          const plat = sql.plat.get(menuItemId, restaurantId);
+          if (!plat)
+            return problem(
+              422,
+              "MENU_ITEM_NOT_FOUND",
+              `Le plat ${menuItemId} n'existe pas dans le restaurant ${restaurantId} : vérifiez menuItemId.`,
             );
+          lignes.push({ ...plat, quantity });
+        }
 
-          const commande = sql.commande.get(orderId);
-          if (!commande) return status(404, erreur("ORDER_NOT_FOUND", `La commande ${orderId} n'existe pas.`));
-          if (commande.status === "paid")
-            return status(409, erreur("ORDER_ALREADY_PAID", `La commande ${orderId} est déjà payée.`));
+        const commande = creerCommande(restaurantId, corps.userId, lignes);
+        set.headers["location"] = `/v1/orders/${commande.id}`;
+        return status(201, commande);
+      },
+      { parse: "none" }, // on lit le corps nous-mêmes (lireCorpsJson) pour respecter l'ordre de Q9
+    )
 
-          return status(201, payerCommande(commande));
-        },
-        { body: t.Object({ method: t.Literal("card") }) },
-      )
+    // 4. Payer une commande (D2 : paiement simple ; le rejeu avec la même clé arrive à l'étape 4)
+    .post(
+      "/orders/:orderId/payments",
+      async ({ params, request, headers, status }) => {
+        // Forme de la requête
+        const orderId = parseId(params.orderId);
+        if (orderId === null) return idInvalide(params.orderId);
+        const { corps, erreur } = await lireCorpsJson(request);
+        if (erreur) return erreur;
+        if (!headers["idempotency-key"])
+          return problem(400, "IDEMPOTENCY_KEY_REQUIRED", "L'en-tête Idempotency-Key est obligatoire pour payer une commande.");
+        const errors = erreursPaiement(corps);
+        if (errors.length > 0) return validationFailed(errors);
 
-      // 5. Consulter le profil public d'un utilisateur
-      .get("/users/:userId", ({ params, status }) => {
-        const userId = parseId(params.userId);
-        if (userId === null) return idInvalide(status);
+        // Existence, puis état
+        const commande = sql.commande.get(orderId);
+        if (!commande) return problem(404, "ORDER_NOT_FOUND", `La commande ${orderId} n'existe pas.`);
+        if (commande.status === "paid")
+          return problem(409, "ORDER_ALREADY_PAID", `La commande ${orderId} est déjà payée.`);
 
-        const utilisateur = sql.profil.get(userId);
-        if (!utilisateur) return status(404, erreur("USER_NOT_FOUND", `L'utilisateur ${userId} n'existe pas.`));
-        return toUserProfile(utilisateur);
-      })
-  );
+        return status(201, payerCommande(commande));
+      },
+      { parse: "none" },
+    )
+
+    // 5. Consulter le profil public d'un utilisateur
+    .get("/users/:userId", ({ params }) => {
+      const userId = parseId(params.userId);
+      if (userId === null) return idInvalide(params.userId);
+
+      const utilisateur = sql.profil.get(userId);
+      if (!utilisateur) return problem(404, "USER_NOT_FOUND", `L'utilisateur ${userId} n'existe pas.`);
+      return toUserProfile(utilisateur);
+    });
+
+  return app;
 }

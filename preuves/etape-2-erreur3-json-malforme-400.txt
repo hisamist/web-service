@@ -1,0 +1,7 @@
+$ curl -i -X POST http://localhost:3000/v1/restaurants/3/orders -H "Content-Type: application/json" -d '{"userId": 42,'
+
+HTTP/1.1 400 Bad Request
+Content-Type: application/problem+json
+
+{"type":"/problems/malformed-json","title":"JSON illisible","status":400,"detail":"Le corps de la requête n'est pas un JSON valide.","code":"MALFORMED_JSON"}
+

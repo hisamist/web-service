@@ -1,0 +1,7 @@
+$ curl -i -X POST http://localhost:3000/v1/restaurants/3/orders -H "Content-Type: application/json" -d '{"userId":42,"items":[]}'
+
+HTTP/1.1 422 Unprocessable Entity
+Content-Type: application/problem+json
+
+{"type":"/problems/validation-failed","title":"Requête invalide","status":422,"detail":"Corrigez la requête : items doit contenir au moins 1 plat.","code":"VALIDATION_FAILED","errors":[{"field":"items","detail":"doit contenir au moins 1 plat"}]}
+
