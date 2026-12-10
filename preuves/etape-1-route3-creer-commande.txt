@@ -1,0 +1,8 @@
+$ curl -i -X POST http://localhost:3000/v1/restaurants/3/orders -H "Content-Type: application/json" -d '{"userId":42,"items":[{"menuItemId":21,"quantity":2},{"menuItemId":22,"quantity":1}]}'
+
+HTTP/1.1 201 Created
+Location: /v1/orders/5001
+Content-Type: application/json;charset=utf-8
+
+{"id":5001,"restaurantId":3,"userId":42,"status":"pending","items":[{"menuItemId":21,"name":"Maki saumon","quantity":2,"unitPriceCents":302},{"menuItemId":22,"name":"Falafel","quantity":1,"unitPriceCents":690}],"totalCents":1294,"currency":"EUR","createdAt":"2026-12-10T08:57:24Z"}
+

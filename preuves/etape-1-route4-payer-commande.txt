@@ -1,0 +1,7 @@
+$ curl -i -X POST http://localhost:3000/v1/orders/5001/payments -H "Content-Type: application/json" -H "Idempotency-Key: 3f6c2a1e-8b4d-4c7a-9e21-5d0f7b8a1c34" -d '{"method":"card"}'
+
+HTTP/1.1 201 Created
+Content-Type: application/json;charset=utf-8
+
+{"id":4026,"orderId":5001,"amountCents":1294,"currency":"EUR","status":"succeeded","createdAt":"2026-12-10T08:57:24Z"}
+

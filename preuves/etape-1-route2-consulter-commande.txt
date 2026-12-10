@@ -1,0 +1,7 @@
+$ curl -i http://localhost:3000/v1/orders/42
+
+HTTP/1.1 200 OK
+Content-Type: application/json;charset=utf-8
+
+{"id":42,"restaurantId":18,"userId":193,"status":"pending","items":[{"menuItemId":174,"name":"Crêpe complète","quantity":2,"unitPriceCents":1642},{"menuItemId":171,"name":"Houmous","quantity":1,"unitPriceCents":1875}],"totalCents":5159,"currency":"EUR","createdAt":"2025-12-04T01:35:02Z"}
+

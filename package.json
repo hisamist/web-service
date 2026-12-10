@@ -1,0 +1,14 @@
+{
+  "name": "miamzy-api",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "seed": "bun run src/seed.js",
+    "start": "bun run src/index.js",
+    "test": "bun test"
+  },
+  "dependencies": {
+    "elysia": "^1.4.0"
+  }
+}
