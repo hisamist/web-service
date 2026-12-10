@@ -80,3 +80,12 @@
 **Ce qu'elle a bien fait :**
 
 **Ce qu'on a dû corriger, et pourquoi :**
+
+## Étape 9 (bonus)
+
+**Ce qu'on a demandé à l'IA :**
+> Nous poser les questions à trancher pour la position des livreurs (Q1 à Q6). Nous avons choisi : PUT /v1/couriers/{id}/position (remplacer) + GET, seulement la dernière position, 20 positions par minute et par livreur, compter par livreur et non par IP sur cette route (limite connue : pas d'authentification), table couriers, 200 à chaque PUT, et un script de démo écrit par l'IA. Mettre à jour le contrat et DECISIONS.md, puis écrire les 11 tests validés et montrer qu'ils échouent.
+
+**Ce qu'elle a bien fait :**
+
+**Ce qu'on a dû corriger, et pourquoi :**

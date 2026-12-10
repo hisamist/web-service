@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: API Miamzy
-  version: 1.1.0  # étape 7 : ajout du code promo (SemVer mineure = non cassant)
+  version: 1.2.0  # étape 9 : ajout des positions des livreurs (SemVer mineure = non cassant)
   description: |
     API de la startup de livraison de repas Miamzy.
 
@@ -27,6 +27,9 @@ info:
       Toute réponse porte `RateLimit-Limit` (la limite) et `RateLimit-Remaining` (requêtes restantes
       dans la minute). Au-delà : `429 RATE_LIMITED` avec `Retry-After` (secondes avant la minute
       suivante). Une requête refusée n'est pas traitée (aucun accès à la base).
+      **Exception** : `PUT /v1/couriers/{courierId}/position` est compté **par livreur**
+      (20 positions par minute et par `courierId`), pas par IP : des livreurs derrière une même IP
+      mobile ne se gênent pas.
     - **Authentification** : aucune pour l'instant (bloc 2).
 servers:
   - url: http://localhost:3000
@@ -35,6 +38,7 @@ tags:
   - name: Commandes
   - name: Paiements
   - name: Utilisateurs
+  - name: Livreurs
 
 paths:
   /v1/orders:
@@ -390,6 +394,109 @@ paths:
         '429':
           $ref: '#/components/responses/TooManyRequests'
 
+  /v1/couriers/{courierId}/position:
+    parameters:
+      - name: courierId
+        in: path
+        required: true
+        schema:
+          type: integer
+          minimum: 1
+    put:
+      tags: [Livreurs]
+      summary: Envoyer (remplacer) la position d'un livreur
+      description: |
+        Ajout étape 9 (bonus). L'appli du livreur envoie sa position toutes les 5 secondes.
+        Chaque envoi **remplace** la position précédente (seule la dernière est gardée) : `PUT` est
+        idempotent, renvoyer la même position ne change rien. Réponse `200` à chaque envoi.
+
+        **Limite** : 20 positions par minute et **par livreur** (usage normal : 12 par minute).
+        Au-delà : `429 RATE_LIMITED` + `Retry-After`. Les autres livreurs ne sont pas concernés.
+      operationId: putCourierPosition
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CourierPositionRequest'
+            example:
+              latitude: 48.8566
+              longitude: 2.3522
+      responses:
+        '200':
+          description: Position enregistrée (elle remplace la précédente).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CourierPosition'
+        '400':
+          description: "Identifiant invalide (`INVALID_ID`), ou corps absent / JSON illisible (`MALFORMED_JSON`)."
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '404':
+          description: Aucun livreur avec cet identifiant (`COURIER_NOT_FOUND`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              example:
+                type: /problems/courier-not-found
+                title: Livreur introuvable
+                status: 404
+                detail: "Le livreur 999 n'existe pas."
+                code: COURIER_NOT_FOUND
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          description: "`latitude` ou `longitude` absente, pas un nombre, ou hors limites (`VALIDATION_FAILED`)."
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              example:
+                type: /problems/validation-failed
+                title: Requête invalide
+                status: 422
+                detail: "Corrigez la requête : latitude doit être un nombre entre -90 et 90."
+                code: VALIDATION_FAILED
+                errors:
+                  - field: latitude
+                    detail: "doit être un nombre entre -90 et 90"
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+    get:
+      tags: [Livreurs]
+      summary: Lire la dernière position d'un livreur
+      description: Ajout étape 9 (bonus). Le client lit la dernière position envoyée par le livreur.
+      operationId: getCourierPosition
+      responses:
+        '200':
+          description: La dernière position connue.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CourierPosition'
+        '400':
+          $ref: '#/components/responses/InvalidId'
+        '404':
+          description: |
+            `COURIER_NOT_FOUND` : aucun livreur avec cet identifiant ;
+            `POSITION_NOT_FOUND` : le livreur existe mais n'a encore envoyé aucune position.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              example:
+                type: /problems/position-not-found
+                title: Position introuvable
+                status: 404
+                detail: "Le livreur 3 n'a encore envoyé aucune position."
+                code: POSITION_NOT_FOUND
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+
 components:
   parameters:
     OrderId:
@@ -727,3 +834,39 @@ components:
           type: string
           format: date-time
           example: '2025-03-14T09:12:00Z'
+
+    CourierPositionRequest:
+      type: object
+      description: Ajout étape 9. Position GPS envoyée par l'appli du livreur.
+      required: [latitude, longitude]
+      properties:
+        latitude:
+          type: number
+          minimum: -90
+          maximum: 90
+          example: 48.8566
+        longitude:
+          type: number
+          minimum: -180
+          maximum: 180
+          example: 2.3522
+
+    CourierPosition:
+      type: object
+      description: Ajout étape 9. Dernière position connue d'un livreur.
+      required: [courierId, latitude, longitude, updatedAt]
+      properties:
+        courierId:
+          type: integer
+          example: 3
+        latitude:
+          type: number
+          example: 48.8566
+        longitude:
+          type: number
+          example: 2.3522
+        updatedAt:
+          type: string
+          format: date-time
+          description: Date de réception par le serveur, ISO 8601 UTC.
+          example: '2026-12-10T18:30:05Z'

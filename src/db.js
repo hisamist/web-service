@@ -73,6 +73,18 @@ CREATE TABLE IF NOT EXISTS promo_codes (
   valid_from   TEXT NOT NULL,                                  -- ISO 8601 UTC
   valid_until  TEXT NOT NULL                                   -- ISO 8601 UTC
 );
+
+-- Étape 9 (bonus) : les livreurs et leur DERNIÈRE position (une ligne par livreur, remplacée à chaque envoi).
+CREATE TABLE IF NOT EXISTS couriers (
+  id    INTEGER PRIMARY KEY,
+  name  TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS courier_positions (
+  courier_id  INTEGER PRIMARY KEY REFERENCES couriers(id),     -- clé primaire : 1 ligne max par livreur
+  latitude    REAL NOT NULL,
+  longitude   REAL NOT NULL,
+  updated_at  TEXT NOT NULL                                     -- ISO 8601 UTC, heure du serveur
+);
 `;
 
 // Étape 7 : colonnes ajoutées à orders, FACULTATIVES (NULL = commande sans code promo).

@@ -106,6 +106,12 @@ export function seed(db) {
         ('MOINS5',      'amount',  500, '2026-01-01T00:00:00Z', '2099-12-31T23:59:59Z'), -- -5,00 €
         ('NOEL2025',    'percent', 20,  '2025-12-01T00:00:00Z', '2025-12-31T23:59:59Z'); -- expiré
     `);
+
+    // Étape 9 : 10 livreurs, sans position au départ (aucun appel au générateur aléatoire).
+    const insertLivreur = db.prepare("INSERT INTO couriers (id, name) VALUES (?, ?)");
+    ["Karim", "Sofia", "Lucas", "Inès", "Hugo", "Nadia", "Théo", "Amel", "Jules", "Mina"].forEach((nom, i) =>
+      insertLivreur.run(i + 1, nom),
+    );
   })();
 }
 
@@ -121,6 +127,6 @@ if (import.meta.main) {
   console.log(
     `Base ${path} prête : ${count("restaurants")} restaurants, ${count("menu_items")} plats, ` +
       `${count("users")} utilisateurs, ${count("orders")} commandes, ${count("payments")} paiements, ` +
-      `${count("promo_codes")} codes promo.`,
+      `${count("promo_codes")} codes promo, ${count("couriers")} livreurs.`,
   );
 }
