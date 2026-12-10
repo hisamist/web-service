@@ -224,9 +224,13 @@ paths:
 
         **Idempotence** : l'en-tête `Idempotency-Key` est obligatoire. Il est généré par
         le client (UUID) et réutilisé tel quel à chaque nouvel essai du même paiement.
-        - Même clé renvoyée : aucun nouveau paiement, la réponse d'origine est renvoyée à l'identique.
+        - Même clé renvoyée (même commande, même corps) : aucun nouveau paiement, la réponse
+          d'origine est renvoyée à l'identique (même statut `201`, même corps, même `id` de paiement).
         - Nouvelle clé sur une commande déjà payée : `409`.
-        - Même clé avec un corps différent : `422`.
+        - Même clé avec une autre commande ou un autre corps : `422`.
+        - Seuls les paiements réussis (`201`) sont mémorisés : après une erreur, le client peut
+          corriger et réessayer avec la même clé.
+        - Une clé est conservée **24 heures** ; au-delà, elle est traitée comme une nouvelle clé.
       operationId: payOrder
       parameters:
         - $ref: '#/components/parameters/OrderId'
@@ -255,7 +259,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/Payment'
         '400':
-          description: "Identifiant invalide (`INVALID_ID`), en-tête `Idempotency-Key` absent (`IDEMPOTENCY_KEY_REQUIRED`), ou JSON illisible (`MALFORMED_JSON`)."
+          description: "Identifiant invalide (`INVALID_ID`), en-tête `Idempotency-Key` absent (`IDEMPOTENCY_KEY_REQUIRED`) ou de plus de 255 caractères (`INVALID_IDEMPOTENCY_KEY`), ou JSON illisible (`MALFORMED_JSON`)."
           content:
             application/problem+json:
               schema:
@@ -295,7 +299,7 @@ paths:
         '422':
           description: |
             - `VALIDATION_FAILED` : `method` absent ou différent de `card` ;
-            - `IDEMPOTENCY_KEY_REUSED` (étape 4) : cette clé a déjà servi pour une requête différente.
+            - `IDEMPOTENCY_KEY_REUSED` : cette clé a déjà servi pour une autre commande ou un autre corps.
           content:
             application/problem+json:
               schema:

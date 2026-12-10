@@ -35,3 +35,12 @@
 **Ce qu'elle a bien fait :**
 
 **Ce qu'on a dû corriger, et pourquoi :**
+
+## Étape 4
+
+**Ce qu'on a demandé à l'IA :**
+> Nous poser les questions à trancher pour l'idempotence du paiement (Q1 à Q8). Après notre accord sur ses recommandations (clé générée par le client, table `idempotency_keys` dans la même transaction que le paiement, conservation 24 h, empreinte commande + corps, réponse strictement identique, seuls les succès mémorisés, clé de 1 à 255 caractères) : préciser `openapi.yaml`, écrire les décisions dans DECISIONS.md, proposer la liste des tests, puis, après validation des 12 cas, les écrire en TDD et montrer qu'ils échouent.
+
+**Ce qu'elle a bien fait :**
+
+**Ce qu'on a dû corriger, et pourquoi :**
