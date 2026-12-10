@@ -10,6 +10,8 @@ const TITRES = {
   MALFORMED_JSON: "JSON illisible",
   UNSUPPORTED_MEDIA_TYPE: "Format de corps non pris en charge",
   IDEMPOTENCY_KEY_REQUIRED: "Clé d'idempotence manquante",
+  INVALID_IDEMPOTENCY_KEY: "Clé d'idempotence invalide",
+  IDEMPOTENCY_KEY_REUSED: "Clé d'idempotence déjà utilisée",
   VALIDATION_FAILED: "Requête invalide",
   NOT_FOUND: "Route introuvable",
   METHOD_NOT_ALLOWED: "Méthode non autorisée",
