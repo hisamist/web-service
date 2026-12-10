@@ -44,3 +44,12 @@
 **Ce qu'elle a bien fait :**
 
 **Ce qu'on a dû corriger, et pourquoi :**
+
+## Étape 5
+
+**Ce qu'on a demandé à l'IA :**
+> Nous poser les questions à trancher pour le profil sans fuite (Q1 à Q5). Après notre accord sur ses recommandations (profil = id, firstName, createdAt ; double barrière SELECT nommé + liste blanche, prouvée par un test qui ajoute une colonne ; recherche dans le code + tests automatiques ; un hash bcrypt différent par utilisateur dans le seed ; preuve texte + capture), écrire les décisions dans DECISIONS.md, proposer la liste des tests, puis, après validation des 6 cas, les écrire en TDD et montrer lesquels échouent.
+
+**Ce qu'elle a bien fait :**
+
+**Ce qu'on a dû corriger, et pourquoi :**
