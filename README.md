@@ -4,7 +4,7 @@
 
 API de livraison de repas : TP « Diagnostiquer, puis construire » (Web services, chapitre 1).
 
-Stack : **Bun + ElysiaJS + SQLite** (`bun:sqlite`). Contrat : [`openapi.yaml`](openapi.yaml) (OpenAPI 3.1, version 1.1.0).
+Stack : **Bun + ElysiaJS + SQLite** (`bun:sqlite`). Contrat : [`openapi.yaml`](openapi.yaml) (OpenAPI 3.1, version 1.2.0).
 Choix et raisons : [`DECISIONS.md`](DECISIONS.md). Preuves : [`preuves/`](preuves/).
 
 ## Lancer l'API
@@ -13,7 +13,7 @@ Prérequis : [Bun](https://bun.sh) 1.2 (la CI utilise 1.2.23).
 
 ```bash
 bun install
-bun run seed     # (re)crée miamzy.db : 20 restaurants, 200 plats, 200 utilisateurs, 5 000 commandes, 3 codes promo
+bun run seed     # (re)crée miamzy.db : 20 restaurants, 200 plats, 200 utilisateurs, 5 000 commandes, 3 codes promo, 10 livreurs
 bun run start    # http://localhost:3000/v1
 ```
 
@@ -28,9 +28,11 @@ Une base créée avant l'étape 7 est mise à jour automatiquement au démarrage
 | POST | `/v1/restaurants/{restaurantId}/orders` | Créer une commande (`promoCode` facultatif) → `201` |
 | POST | `/v1/orders/{orderId}/payments` | Payer (en-tête `Idempotency-Key` obligatoire) → `201` |
 | GET | `/v1/users/{userId}` | Profil public (`id`, `firstName`, `createdAt`) |
+| PUT | `/v1/couriers/{courierId}/position` | Le livreur envoie (remplace) sa position → `200` ; 20 par minute et par livreur |
+| GET | `/v1/couriers/{courierId}/position` | Lire la dernière position d'un livreur |
 
 Codes promo de démo (seed) : `BIENVENUE10` (-10 %), `MOINS5` (-5 €), `NOEL2025` (expiré).
-Toutes les routes : 100 requêtes par minute et par IP, puis `429` + `Retry-After`.
+Toutes les routes : 100 requêtes par minute et par IP, puis `429` + `Retry-After` (sauf l'envoi de position : 20 par minute et par livreur).
 Toutes les erreurs : Problem Details (`application/problem+json`).
 
 ## Lancer les tests
@@ -69,4 +71,5 @@ bun scripts/sabotage.js 1 --detail   # montre aussi la vraie sortie rouge de bun
 ## Scripts
 
 - `bun scripts/boucle-200.js [url]` : 200 requêtes, décompte des `200` et des `429` (étape 6).
-- `bun scripts/sabotage.js [n]` : retire une protection, vérifie que son test devient rouge, restaure (étape 8).
+- `bun scripts/sabotage.js [n] [--detail]` : retire une protection, vérifie que son test devient rouge, restaure (étape 8).
+- `bun scripts/livreurs.js [url de base]` : deux livreurs simulés en même temps, l'un à 1/s, l'autre à 50/s, depuis la même IP (étape 9).

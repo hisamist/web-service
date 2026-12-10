@@ -102,6 +102,18 @@ function erreursCommande(corps) {
   return errors;
 }
 
+// Étape 9 : règles du corps d'une position (schéma CourierPositionRequest du contrat).
+const estNombreEntre = (v, min, max) => typeof v === "number" && Number.isFinite(v) && v >= min && v <= max;
+function erreursPosition(corps) {
+  if (!estObjet(corps)) return [{ field: "body", detail: "doit être un objet JSON { latitude, longitude }" }];
+  const errors = [];
+  if (!estNombreEntre(corps.latitude, -90, 90))
+    errors.push({ field: "latitude", detail: "doit être un nombre entre -90 et 90" });
+  if (!estNombreEntre(corps.longitude, -180, 180))
+    errors.push({ field: "longitude", detail: "doit être un nombre entre -180 et 180" });
+  return errors;
+}
+
 // Étape 7, Q3 : réduction en centimes entiers. Pourcentage arrondi vers le bas (on n'accorde jamais
 // plus que la réduction annoncée) ; jamais plus que le sous-total (le total ne devient pas négatif).
 function calculerReduction(sousTotal, promo) {
@@ -175,6 +187,16 @@ const toPayment = (p) => ({
 
 const toUserProfile = (u) => ({ id: u.id, firstName: u.first_name, createdAt: u.created_at });
 
+const toCourierPosition = (p) => ({
+  courierId: p.courier_id,
+  latitude: p.latitude,
+  longitude: p.longitude,
+  updatedAt: p.updated_at,
+});
+
+// Étape 9, Q4 : l'envoi de position est compté par livreur. Reconnu sur l'URL brute, avant le routage.
+const URL_POSITION = /^\/v1\/couriers\/([^/]+)\/position\/?$/;
+
 // D3 : l'app reçoit sa base en paramètre → les tests passent une base :memory:.
 // Étape 6, Q7 : options de la limite de débit. Les valeurs par défaut sont celles du serveur réel ;
 // les tests les remplacent (fausse horloge, IP donnée par un en-tête de test).
@@ -186,9 +208,11 @@ export function createApp(
     maintenant = Date.now,
     // Q1 : le client = l'IP de la connexion TCP, jamais un en-tête (X-Forwarded-For) qu'il pourrait inventer.
     identifierClient = (request, server) => server?.requestIP(request)?.address ?? "inconnu",
+    limiteLivreur = 20, // étape 9, Q3 : 20 positions par minute et par livreur (usage normal : 12)
   } = {},
 ) {
   const compter = creerCompteur({ limite, fenetreMs, maintenant });
+  const compterLivreur = creerCompteur({ limite: limiteLivreur, fenetreMs, maintenant }); // un compteur à part
   // Requêtes préparées une seule fois.
   const sql = {
     // LIMIT dans le SQL : on ne lit que la page demandée (+1 ligne pour savoir s'il y a une suite).
@@ -214,6 +238,16 @@ export function createApp(
     ),
     // Étape 7 : un code promo (déjà mis en majuscules par l'appelant).
     codePromo: db.prepare("SELECT code, type, value, valid_from, valid_until FROM promo_codes WHERE code = ?"),
+    // Étape 9 : livreurs et dernière position.
+    livreurExiste: db.prepare("SELECT id FROM couriers WHERE id = ?"),
+    position: db.prepare("SELECT courier_id, latitude, longitude, updated_at FROM courier_positions WHERE courier_id = ?"),
+    // Q2 : une seule ligne par livreur. Si elle existe déjà (même courier_id), on la remplace.
+    enregistrerPosition: db.prepare(
+      `INSERT INTO courier_positions (courier_id, latitude, longitude, updated_at) VALUES (?, ?, ?, ?)
+       ON CONFLICT (courier_id) DO UPDATE
+         SET latitude = excluded.latitude, longitude = excluded.longitude, updated_at = excluded.updated_at
+       RETURNING courier_id, latitude, longitude, updated_at`,
+    ),
     insertLigne: db.prepare(
       `INSERT INTO order_items (order_id, menu_item_id, name, quantity, unit_price_cents)
        VALUES (?, ?, ?, ?, ?) RETURNING *`,
@@ -295,8 +329,16 @@ export function createApp(
     // Étape 6 : le compteur à l'entrée. onRequest est la toute première étape d'Elysia :
     // avant le routage, avant la lecture du corps JSON, donc avant tout accès à la base (Q4).
     .onRequest(({ request, server, set }) => {
-      const { autorisee, restantes, secondesAvantReset } = compter(identifierClient(request, server));
-      const enTetes = { "RateLimit-Limit": String(limite), "RateLimit-Remaining": String(restantes) };
+      // Étape 9, Q4 : un envoi de position (PUT) est compté par livreur, et ne touche pas au compteur
+      // de l'IP. Toutes les autres requêtes sont comptées par IP (étape 6).
+      const livreur = request.method === "PUT" ? new URL(request.url).pathname.match(URL_POSITION)?.[1] : undefined;
+      const [compteur, cle, max, qui] =
+        livreur !== undefined
+          ? [compterLivreur, livreur, limiteLivreur, "positions par minute pour ce livreur"]
+          : [compter, identifierClient(request, server), limite, "requêtes par minute"];
+
+      const { autorisee, restantes, secondesAvantReset } = compteur(cle);
+      const enTetes = { "RateLimit-Limit": String(max), "RateLimit-Remaining": String(restantes) };
       Object.assign(set.headers, enTetes); // ajoutés à la réponse normale (Q6)
 
       if (!autorisee)
@@ -304,7 +346,7 @@ export function createApp(
         return problem(
           429,
           "RATE_LIMITED",
-          `Trop de requêtes : au plus ${limite} par minute. Réessayez dans ${secondesAvantReset} secondes.`,
+          `Trop de requêtes : au plus ${max} ${qui}. Réessayez dans ${secondesAvantReset} secondes.`,
           { headers: { ...enTetes, "Retry-After": String(secondesAvantReset) } },
         );
     })
@@ -464,6 +506,39 @@ export function createApp(
       const utilisateur = sql.profil.get(userId);
       if (!utilisateur) return problem(404, "USER_NOT_FOUND", `L'utilisateur ${userId} n'existe pas.`);
       return toUserProfile(utilisateur);
+    })
+
+    // 6. Envoyer la position d'un livreur : PUT remplace la dernière position (étape 9, bonus)
+    .put(
+      "/couriers/:courierId/position",
+      async ({ params, request }) => {
+        // Forme de la requête d'abord (aucune lecture de la base tant qu'elle n'est pas valide).
+        const courierId = parseId(params.courierId);
+        if (courierId === null) return idInvalide(params.courierId);
+        const { corps, erreur } = await lireCorpsJson(request);
+        if (erreur) return erreur;
+        const errors = erreursPosition(corps);
+        if (errors.length > 0) return validationFailed(errors);
+
+        // Existence, puis enregistrement (remplace la position précédente). 200 à chaque envoi (Q5).
+        if (!sql.livreurExiste.get(courierId))
+          return problem(404, "COURIER_NOT_FOUND", `Le livreur ${courierId} n'existe pas.`);
+        return toCourierPosition(sql.enregistrerPosition.get(courierId, corps.latitude, corps.longitude, isoNow()));
+      },
+      { parse: "none" }, // on lit le corps nous-mêmes (lireCorpsJson), comme pour les autres écritures
+    )
+
+    // 7. Lire la dernière position d'un livreur (étape 9, bonus)
+    .get("/couriers/:courierId/position", ({ params }) => {
+      const courierId = parseId(params.courierId);
+      if (courierId === null) return idInvalide(params.courierId);
+
+      if (!sql.livreurExiste.get(courierId))
+        return problem(404, "COURIER_NOT_FOUND", `Le livreur ${courierId} n'existe pas.`);
+      const position = sql.position.get(courierId);
+      if (!position)
+        return problem(404, "POSITION_NOT_FOUND", `Le livreur ${courierId} n'a encore envoyé aucune position.`);
+      return toCourierPosition(position);
     });
 
   return app;

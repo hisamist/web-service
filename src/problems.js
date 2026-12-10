@@ -23,6 +23,8 @@ const TITRES = {
   INTERNAL_ERROR: "Erreur interne",
   RATE_LIMITED: "Trop de requêtes",
   PROMO_CODE_INVALID: "Code promo invalide",
+  COURIER_NOT_FOUND: "Livreur introuvable",
+  POSITION_NOT_FOUND: "Position introuvable",
 };
 
 // "ORDER_NOT_FOUND" → "/problems/order-not-found" (décision Q1 : chemin relatif)

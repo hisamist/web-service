@@ -1,0 +1,19 @@
+# Étape 9 (bonus) : deux livreurs simulés en même temps, même IP (scripts/livreurs.js)
+# Serveur fraîchement démarré, limite : 20 positions par minute et par livreur.
+
+$ bun scripts/livreurs.js http://localhost:3101/v1
+API : http://localhost:3101/v1
+Deux livreurs envoient leur position pendant 5 s, en même temps, depuis la même IP.
+
+Livreur 1 (normal, 1/s) : 5 envois → {"200":5}, temps de réponse moyen 40.2 ms
+Livreur 2 (emballé, 50/s) : 198 envois → {"200":20,"429":178}, temps de réponse moyen 4 ms
+   premier 429 à l'envoi n° 21, Retry-After : 53 s, code : RATE_LIMITED
+
+Client : GET /couriers/1/position → 200 {
+  courierId: 1,
+  latitude: 48.8504,
+  longitude: 2.35,
+  updatedAt: "2026-12-10T16:06:10Z",
+}
+
+✔ Le livreur emballé reçoit des 429 ; le livreur normal n'en reçoit aucun et n'est pas ralenti.
