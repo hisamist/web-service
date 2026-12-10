@@ -117,6 +117,7 @@ describe("Étape 6 : un compteur à l'entrée", () => {
 
     // Création bloquée : aucune requête SQL, aucune commande créée.
     const avant = db.query("SELECT COUNT(*) AS n FROM orders").get().n;
+    journal.length = 0; // db.query passe aussi par l'espion : on oublie notre propre comptage
     await expect429(
       await call(app, "POST", "/v1/restaurants/1/orders", {
         ...depuis("1.1.1.1"),

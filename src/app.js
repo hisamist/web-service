@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { Elysia } from "elysia";
 import { problem, validationFailed } from "./problems.js";
+import { creerCompteur } from "./limiteDebit.js";
 
 const DEFAULT_LIMIT = 20; // contrat : 20 par défaut
 const MAX_LIMIT = 50; // étape 3 (Q2) : 50 au maximum, une demande plus grande est plafonnée
@@ -157,7 +158,19 @@ const toPayment = (p) => ({
 const toUserProfile = (u) => ({ id: u.id, firstName: u.first_name, createdAt: u.created_at });
 
 // D3 : l'app reçoit sa base en paramètre → les tests passent une base :memory:.
-export function createApp(db) {
+// Étape 6, Q7 : options de la limite de débit. Les valeurs par défaut sont celles du serveur réel ;
+// les tests les remplacent (fausse horloge, IP donnée par un en-tête de test).
+export function createApp(
+  db,
+  {
+    limite = 100, // Q2 : 100 requêtes par minute et par client
+    fenetreMs = 60_000,
+    maintenant = Date.now,
+    // Q1 : le client = l'IP de la connexion TCP, jamais un en-tête (X-Forwarded-For) qu'il pourrait inventer.
+    identifierClient = (request, server) => server?.requestIP(request)?.address ?? "inconnu",
+  } = {},
+) {
+  const compter = creerCompteur({ limite, fenetreMs, maintenant });
   // Requêtes préparées une seule fois.
   const sql = {
     // LIMIT dans le SQL : on ne lit que la page demandée (+1 ligne pour savoir s'il y a une suite).
@@ -247,6 +260,22 @@ export function createApp(db) {
       .map((r) => r.method);
 
   const app = new Elysia({ prefix: "/v1" })
+    // Étape 6 : le compteur à l'entrée. onRequest est la toute première étape d'Elysia :
+    // avant le routage, avant la lecture du corps JSON, donc avant tout accès à la base (Q4).
+    .onRequest(({ request, server, set }) => {
+      const { autorisee, restantes, secondesAvantReset } = compter(identifierClient(request, server));
+      const enTetes = { "RateLimit-Limit": String(limite), "RateLimit-Remaining": String(restantes) };
+      Object.assign(set.headers, enTetes); // ajoutés à la réponse normale (Q6)
+
+      if (!autorisee)
+        // Renvoyer une réponse ici arrête Elysia : la route n'est jamais exécutée.
+        return problem(
+          429,
+          "RATE_LIMITED",
+          `Trop de requêtes : au plus ${limite} par minute. Réessayez dans ${secondesAvantReset} secondes.`,
+          { headers: { ...enTetes, "Retry-After": String(secondesAvantReset) } },
+        );
+    })
     // Gestionnaire d'erreurs global : tout ce qui n'a pas été traité dans une route passe ici.
     .onError(({ code, error, request }) => {
       const { pathname } = new URL(request.url);
