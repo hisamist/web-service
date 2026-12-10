@@ -26,3 +26,12 @@
 **Ce qu'elle a bien fait :**
 
 **Ce qu'on a dû corriger, et pourquoi :**
+
+## Étape 3
+
+**Ce qu'on a demandé à l'IA :**
+> Nous poser les questions à trancher pour la pagination (Q1 à Q7). Après notre accord sur ses recommandations (20 par défaut, maximum 50, curseur opaque, `limit` plafonnée et signalée, `ORDER BY id DESC`, preuve par espion SQL + `EXPLAIN QUERY PLAN`) : modifier d'abord `openapi.yaml`, écrire les décisions dans DECISIONS.md, proposer la liste des tests, puis, après validation des 8 cas, les écrire en TDD et montrer qu'ils échouent.
+
+**Ce qu'elle a bien fait :**
+
+**Ce qu'on a dû corriger, et pourquoi :**
