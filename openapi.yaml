@@ -10,8 +10,18 @@ info:
     - **Prix** : entiers en **centimes**, toujours accompagnés d'une devise ISO 4217
       (`"totalCents": 2490, "currency": "EUR"` = 24,90 €). Jamais de nombre décimal.
     - **Dates** : chaînes **ISO 8601 en UTC** (`"2026-11-20T18:30:00Z"`). Jamais de timestamp Unix.
-    - **Erreurs** : toutes les erreurs ont la même forme (`Error`), avec un `code` stable
-      pour le code client et un `message` lisible pour l'humain.
+    - **Erreurs** : toutes les erreurs ont la même forme, **Problem Details (RFC 9457)**,
+      envoyée avec `Content-Type: application/problem+json` (schéma `Problem`) :
+      `type` (chemin relatif `/problems/...`), `title` (en français), `status` (= code HTTP),
+      `detail` (ce qui s'est passé et quoi corriger), `code` (stable, pour le code client) et,
+      pour les erreurs de validation, `errors` (détail champ par champ).
+    - **400 ou 422** : `400` = requête illisible (JSON malformé, identifiant ou paramètre invalide,
+      en-tête obligatoire absent) ; `422` = requête lisible mais qui ne respecte pas les règles
+      (panier vide, quantité invalide, utilisateur ou plat inconnu cité dans le corps).
+    - **Valables pour toutes les routes** (non répétées sur chaque opération) :
+      `404 NOT_FOUND` pour une route inconnue, `405 METHOD_NOT_ALLOWED` (avec l'en-tête `Allow`)
+      pour une méthode non prévue sur une route existante, `500 INTERNAL_ERROR` pour une erreur
+      imprévue (sans détail interne).
     - **Authentification** : aucune pour l'instant (bloc 2).
 servers:
   - url: http://localhost:3000
@@ -57,16 +67,18 @@ paths:
         '400':
           description: "`limit` n'est pas un entier ≥ 1, ou `cursor` est invalide."
           content:
-            application/json:
+            application/problem+json:
               schema:
-                $ref: '#/components/schemas/Error'
+                $ref: '#/components/schemas/Problem'
               example:
-                error:
-                  code: INVALID_PARAMETER
-                  message: "Le paramètre limit doit être un entier supérieur ou égal à 1."
-                  details:
-                    - field: limit
-                      issue: "doit être un entier ≥ 1"
+                type: /problems/invalid-parameter
+                title: Paramètre invalide
+                status: 400
+                detail: "Le paramètre limit doit être un entier supérieur ou égal à 1."
+                code: INVALID_PARAMETER
+                errors:
+                  - field: limit
+                    detail: "doit être un entier ≥ 1"
         '429':
           $ref: '#/components/responses/TooManyRequests'
 
@@ -89,13 +101,15 @@ paths:
         '404':
           description: Aucune commande avec cet identifiant.
           content:
-            application/json:
+            application/problem+json:
               schema:
-                $ref: '#/components/schemas/Error'
+                $ref: '#/components/schemas/Problem'
               example:
-                error:
-                  code: ORDER_NOT_FOUND
-                  message: "La commande 999999 n'existe pas."
+                type: /problems/order-not-found
+                title: Commande introuvable
+                status: 404
+                detail: "La commande 999999 n'existe pas."
+                code: ORDER_NOT_FOUND
         '429':
           $ref: '#/components/responses/TooManyRequests'
 
@@ -141,38 +155,61 @@ paths:
               schema:
                 $ref: '#/components/schemas/Order'
         '400':
-          description: Corps absent ou JSON illisible.
+          description: "Identifiant de restaurant invalide (`INVALID_ID`), ou corps absent / JSON illisible (`MALFORMED_JSON`)."
           content:
-            application/json:
+            application/problem+json:
               schema:
-                $ref: '#/components/schemas/Error'
+                $ref: '#/components/schemas/Problem'
               example:
-                error:
-                  code: MALFORMED_JSON
-                  message: "Le corps de la requête n'est pas un JSON valide."
+                type: /problems/malformed-json
+                title: JSON illisible
+                status: 400
+                detail: "Le corps de la requête n'est pas un JSON valide."
+                code: MALFORMED_JSON
         '404':
-          description: Le restaurant, l'utilisateur ou un plat n'existe pas.
+          description: Le restaurant de l'URL n'existe pas.
           content:
-            application/json:
+            application/problem+json:
               schema:
-                $ref: '#/components/schemas/Error'
+                $ref: '#/components/schemas/Problem'
               example:
-                error:
-                  code: RESTAURANT_NOT_FOUND
-                  message: "Le restaurant 99 n'existe pas."
+                type: /problems/restaurant-not-found
+                title: Restaurant introuvable
+                status: 404
+                detail: "Le restaurant 99 n'existe pas."
+                code: RESTAURANT_NOT_FOUND
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
         '422':
-          description: JSON valide mais commande impossible (panier vide, quantité invalide, plat d'un autre restaurant).
+          description: |
+            JSON lisible mais commande impossible :
+            - `VALIDATION_FAILED` : champ manquant ou de mauvais type, panier vide, quantité hors de 1 à 50 ;
+            - `USER_NOT_FOUND` : l'utilisateur cité dans `userId` n'existe pas ;
+            - `MENU_ITEM_NOT_FOUND` : un plat de `items` n'existe pas ou appartient à un autre restaurant.
           content:
-            application/json:
+            application/problem+json:
               schema:
-                $ref: '#/components/schemas/Error'
-              example:
-                error:
-                  code: EMPTY_CART
-                  message: "Le panier est vide : ajoutez au moins un plat dans items."
-                  details:
-                    - field: items
-                      issue: "doit contenir au moins 1 élément"
+                $ref: '#/components/schemas/Problem'
+              examples:
+                panierVide:
+                  summary: Panier vide
+                  value:
+                    type: /problems/validation-failed
+                    title: Requête invalide
+                    status: 422
+                    detail: "La commande ne respecte pas les règles : corrigez les champs listés dans errors."
+                    code: VALIDATION_FAILED
+                    errors:
+                      - field: items
+                        detail: "doit contenir au moins 1 plat"
+                platInconnu:
+                  summary: Plat inconnu dans ce restaurant
+                  value:
+                    type: /problems/menu-item-not-found
+                    title: Plat introuvable
+                    status: 422
+                    detail: "Le plat 999 n'existe pas dans le restaurant 3."
+                    code: MENU_ITEM_NOT_FOUND
         '429':
           $ref: '#/components/responses/TooManyRequests'
 
@@ -216,41 +253,57 @@ paths:
               schema:
                 $ref: '#/components/schemas/Payment'
         '400':
-          description: En-tête `Idempotency-Key` absent, ou JSON illisible.
+          description: "Identifiant invalide (`INVALID_ID`), en-tête `Idempotency-Key` absent (`IDEMPOTENCY_KEY_REQUIRED`), ou JSON illisible (`MALFORMED_JSON`)."
           content:
-            application/json:
+            application/problem+json:
               schema:
-                $ref: '#/components/schemas/Error'
+                $ref: '#/components/schemas/Problem'
               example:
-                error:
-                  code: IDEMPOTENCY_KEY_REQUIRED
-                  message: "L'en-tête Idempotency-Key est obligatoire pour payer une commande."
+                type: /problems/idempotency-key-required
+                title: Clé d'idempotence manquante
+                status: 400
+                detail: "L'en-tête Idempotency-Key est obligatoire pour payer une commande."
+                code: IDEMPOTENCY_KEY_REQUIRED
         '404':
           description: La commande n'existe pas.
           content:
-            application/json:
+            application/problem+json:
               schema:
-                $ref: '#/components/schemas/Error'
+                $ref: '#/components/schemas/Problem'
+              example:
+                type: /problems/order-not-found
+                title: Commande introuvable
+                status: 404
+                detail: "La commande 999999 n'existe pas."
+                code: ORDER_NOT_FOUND
         '409':
           description: La commande est déjà payée (avec une autre clé).
           content:
-            application/json:
+            application/problem+json:
               schema:
-                $ref: '#/components/schemas/Error'
+                $ref: '#/components/schemas/Problem'
               example:
-                error:
-                  code: ORDER_ALREADY_PAID
-                  message: "La commande 5001 est déjà payée."
+                type: /problems/order-already-paid
+                title: Commande déjà payée
+                status: 409
+                detail: "La commande 5001 est déjà payée."
+                code: ORDER_ALREADY_PAID
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
         '422':
-          description: Cette clé a déjà servi pour un paiement différent.
+          description: |
+            - `VALIDATION_FAILED` : `method` absent ou différent de `card` ;
+            - `IDEMPOTENCY_KEY_REUSED` (étape 4) : cette clé a déjà servi pour une requête différente.
           content:
-            application/json:
+            application/problem+json:
               schema:
-                $ref: '#/components/schemas/Error'
+                $ref: '#/components/schemas/Problem'
               example:
-                error:
-                  code: IDEMPOTENCY_KEY_REUSED
-                  message: "Cette Idempotency-Key a déjà été utilisée pour une autre requête."
+                type: /problems/idempotency-key-reused
+                title: Clé d'idempotence déjà utilisée
+                status: 422
+                detail: "Cette Idempotency-Key a déjà été utilisée pour une autre requête."
+                code: IDEMPOTENCY_KEY_REUSED
         '429':
           $ref: '#/components/responses/TooManyRequests'
 
@@ -281,13 +334,15 @@ paths:
         '404':
           description: Aucun utilisateur avec cet identifiant.
           content:
-            application/json:
+            application/problem+json:
               schema:
-                $ref: '#/components/schemas/Error'
+                $ref: '#/components/schemas/Problem'
               example:
-                error:
-                  code: USER_NOT_FOUND
-                  message: "L'utilisateur 999 n'existe pas."
+                type: /problems/user-not-found
+                title: Utilisateur introuvable
+                status: 404
+                detail: "L'utilisateur 999 n'existe pas."
+                code: USER_NOT_FOUND
         '429':
           $ref: '#/components/responses/TooManyRequests'
 
@@ -305,13 +360,69 @@ components:
     InvalidId:
       description: L'identifiant n'est pas un entier ≥ 1.
       content:
-        application/json:
+        application/problem+json:
           schema:
-            $ref: '#/components/schemas/Error'
+            $ref: '#/components/schemas/Problem'
           example:
-            error:
-              code: INVALID_ID
-              message: "L'identifiant doit être un entier supérieur ou égal à 1."
+            type: /problems/invalid-id
+            title: Identifiant invalide
+            status: 400
+            detail: "L'identifiant doit être un entier supérieur ou égal à 1 (reçu : abc)."
+            code: INVALID_ID
+    UnsupportedMediaType:
+      description: "Le corps n'est pas envoyé avec `Content-Type: application/json`."
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          example:
+            type: /problems/unsupported-media-type
+            title: Format de corps non pris en charge
+            status: 415
+            detail: "Le corps doit être envoyé en JSON avec l'en-tête Content-Type: application/json."
+            code: UNSUPPORTED_MEDIA_TYPE
+    NotFound:
+      description: Route inconnue (valable pour toute URL non décrite ici).
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          example:
+            type: /problems/not-found
+            title: Route introuvable
+            status: 404
+            detail: "La route GET /v1/commandes n'existe pas."
+            code: NOT_FOUND
+    MethodNotAllowed:
+      description: Méthode non prévue sur une route existante (valable pour toutes les routes).
+      headers:
+        Allow:
+          description: Méthodes acceptées par cette route.
+          schema:
+            type: string
+            example: GET
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          example:
+            type: /problems/method-not-allowed
+            title: Méthode non autorisée
+            status: 405
+            detail: "La méthode DELETE n'est pas autorisée sur /v1/orders/1. Méthodes acceptées : GET."
+            code: METHOD_NOT_ALLOWED
+    InternalError:
+      description: Erreur imprévue côté serveur (valable pour toutes les routes). Aucun détail interne n'est renvoyé.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          example:
+            type: /problems/internal-error
+            title: Erreur interne
+            status: 500
+            detail: "Une erreur imprévue est survenue. Réessayez plus tard."
+            code: INTERNAL_ERROR
     TooManyRequests:
       description: Trop de requêtes. Réessayer après le délai indiqué.
       headers:
@@ -321,42 +432,56 @@ components:
             type: integer
             example: 30
       content:
-        application/json:
+        application/problem+json:
           schema:
-            $ref: '#/components/schemas/Error'
+            $ref: '#/components/schemas/Problem'
           example:
-            error:
-              code: RATE_LIMITED
-              message: "Trop de requêtes. Réessayez dans 30 secondes."
+            type: /problems/rate-limited
+            title: Trop de requêtes
+            status: 429
+            detail: "Trop de requêtes. Réessayez dans 30 secondes."
+            code: RATE_LIMITED
 
   schemas:
-    Error:
+    Problem:
       type: object
-      description: Forme unique de toutes les erreurs de l'API.
-      required: [error]
+      description: Forme unique de toutes les erreurs (Problem Details, RFC 9457).
+      required: [type, title, status, detail, code]
       properties:
-        error:
-          type: object
-          required: [code, message]
-          properties:
-            code:
-              type: string
-              description: Code stable, à utiliser dans le code client.
-              example: ORDER_NOT_FOUND
-            message:
-              type: string
-              description: Explication lisible, qui dit quoi corriger.
-            details:
-              type: array
-              description: Détail par champ, pour les erreurs de validation.
-              items:
-                type: object
-                required: [field, issue]
-                properties:
-                  field:
-                    type: string
-                  issue:
-                    type: string
+        type:
+          type: string
+          format: uri-reference
+          description: Chemin relatif identifiant le type d'erreur.
+          example: /problems/order-not-found
+        title:
+          type: string
+          description: Résumé court du type d'erreur, en français (identique pour un même type).
+          example: Commande introuvable
+        status:
+          type: integer
+          description: Code HTTP, identique au statut de la réponse.
+          example: 404
+        detail:
+          type: string
+          description: Explication propre à cette requête, qui dit quoi corriger.
+          example: "La commande 999999 n'existe pas."
+        code:
+          type: string
+          description: Code stable, à utiliser dans le code client.
+          example: ORDER_NOT_FOUND
+        errors:
+          type: array
+          description: Détail par champ, pour les erreurs de validation.
+          items:
+            type: object
+            required: [field, detail]
+            properties:
+              field:
+                type: string
+                example: items
+              detail:
+                type: string
+                example: "doit contenir au moins 1 plat"
 
     OrderStatus:
       type: string

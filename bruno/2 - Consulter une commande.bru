@@ -1,0 +1,16 @@
+meta {
+  name: 2 - Consulter une commande
+  type: http
+  seq: 2
+}
+
+get {
+  url: {{baseUrl}}/orders/42
+  body: none
+  auth: none
+}
+
+assert {
+  res.status: eq 200
+  res.body.id: eq 42
+}

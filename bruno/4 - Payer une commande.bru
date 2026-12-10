@@ -1,0 +1,32 @@
+meta {
+  name: 4 - Payer une commande
+  type: http
+  seq: 4
+}
+
+post {
+  url: {{baseUrl}}/orders/{{orderId}}/payments
+  body: json
+  auth: none
+}
+
+headers {
+  Idempotency-Key: {{$randomUUID}}
+}
+
+body:json {
+  {
+    "method": "card"
+  }
+}
+
+assert {
+  res.status: eq 201
+  res.body.status: eq succeeded
+}
+
+docs {
+  Lancer d'abord « 3 - Créer une commande » : elle enregistre {{orderId}}.
+  Étape 1 (D2) : renvoyer cette requête sur la même commande donne 409 (déjà payée).
+  Le rejeu avec la même clé d'idempotence arrive à l'étape 4.
+}

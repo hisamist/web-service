@@ -1,0 +1,7 @@
+$ curl -i http://localhost:3000/v1/orders/999999
+
+HTTP/1.1 404 Not Found
+Content-Type: application/problem+json
+
+{"type":"/problems/order-not-found","title":"Commande introuvable","status":404,"detail":"La commande 999999 n'existe pas.","code":"ORDER_NOT_FOUND"}
+
