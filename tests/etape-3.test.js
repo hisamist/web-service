@@ -34,7 +34,9 @@ beforeAll(() => {
   db = openDb(":memory:");
   seed(db);
   journal = espionner(db); // après le seed : on n'espionne que l'app
-  app = createApp(db);
+  // Une seule app pour tout le fichier, et le test 3 parcourt 100 pages : sans limite de débit ici
+  // (étape 6, testée à part), sinon la 101e requête recevrait 429.
+  app = createApp(db, { limite: Infinity });
 });
 beforeEach(() => {
   journal.length = 0;

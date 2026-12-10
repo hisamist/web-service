@@ -21,6 +21,7 @@ const TITRES = {
   MENU_ITEM_NOT_FOUND: "Plat introuvable",
   ORDER_ALREADY_PAID: "Commande déjà payée",
   INTERNAL_ERROR: "Erreur interne",
+  RATE_LIMITED: "Trop de requêtes",
 };
 
 // "ORDER_NOT_FOUND" → "/problems/order-not-found" (décision Q1 : chemin relatif)

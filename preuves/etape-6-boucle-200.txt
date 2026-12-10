@@ -1,0 +1,23 @@
+# Étape 6 : boucle de 200 requêtes (scripts/boucle-200.js, écrit par l'équipe avec l'aide de l'IA)
+# Serveur fraîchement démarré (compteur à zéro), limite : 100 requêtes/minute par IP.
+
+$ bun scripts/boucle-200.js http://localhost:3101/v1/orders/1
+URL : http://localhost:3101/v1/orders/1
+Requêtes envoyées : 200
+Décompte par code HTTP : {
+  "200": 100,
+  "429": 100,
+}
+Premier 429 à la requête n° 101
+Retry-After : 47 s
+Content-Type : application/problem+json
+Corps du 429 : {
+  type: "/problems/rate-limited",
+  title: "Trop de requêtes",
+  status: 429,
+  detail: "Trop de requêtes : au plus 100 par minute. Réessayez dans 47 secondes.",
+  code: "RATE_LIMITED",
+}
+
+## Un autre client n est pas bloqué (même minute, autre IP : 127.0.0.2)
+HTTP 200

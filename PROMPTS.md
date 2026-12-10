@@ -53,3 +53,12 @@
 **Ce qu'elle a bien fait :**
 
 **Ce qu'on a dû corriger, et pourquoi :**
+
+## Étape 6
+
+**Ce qu'on a demandé à l'IA :**
+> Nous poser les questions à trancher pour la limitation de débit (Q1 à Q7). Nous avons choisi : IP, 100 requêtes/minute, fenêtre fixe, contrôle global avant la base, compteur en mémoire, 429 + Retry-After + en-têtes RateLimit-*, options réglables pour les tests. Pour les 3 serveurs, nous avons dicté notre réponse : compteur commun dans Redis, ou limite à l'entrée dans une passerelle Nginx/Caddy ; aujourd'hui un seul serveur, donc limite dans l'API. Mettre à jour le contrat et DECISIONS.md, puis écrire les 8 tests validés et montrer qu'ils échouent.
+
+**Ce qu'elle a bien fait :**
+
+**Ce qu'on a dû corriger, et pourquoi :**
