@@ -60,5 +60,27 @@ export function call(app, method, path, { body, headers = {} } = {}) {
   return app.handle(new Request(`http://localhost${path}`, init));
 }
 
+// Espion sur la base : note chaque requête SQL exécutée par l'app ({ sql, params, lignes }).
+// À poser AVANT createApp (les requêtes sont préparées à la création de l'app).
+// Attention : db.query passe aussi par db.prepare, donc un comptage fait par le test est noté lui aussi.
+export function espionner(db) {
+  const journal = [];
+  const prepareOriginal = db.prepare.bind(db);
+  db.prepare = (sql) => {
+    const stmt = prepareOriginal(sql);
+    for (const methode of ["all", "get", "run"]) {
+      const originale = stmt[methode].bind(stmt);
+      stmt[methode] = (...params) => {
+        const resultat = originale(...params);
+        const lignes = Array.isArray(resultat) ? resultat.length : resultat ? 1 : 0;
+        journal.push({ sql, params, lignes });
+        return resultat;
+      };
+    }
+    return stmt;
+  };
+  return journal;
+}
+
 // ISO 8601 UTC : "2026-11-20T18:30:00Z" (millisecondes tolérées)
 export const ISO_UTC = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/;

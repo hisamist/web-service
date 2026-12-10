@@ -1,6 +1,6 @@
 // Étape 9 (bonus) : le téléphone du livreur. Cas validés par l'équipe : 1 à 11.
 import { describe, test, expect } from "bun:test";
-import { makeTestApp, call, ISO_UTC } from "./fixtures.js";
+import { makeTestApp, call, ISO_UTC, espionner } from "./fixtures.js";
 
 // Fausse horloge à 10:00:45 UTC (15 s avant la minute suivante), comme à l'étape 6.
 const DEBUT = Date.parse("2026-12-10T10:00:45Z");
@@ -150,23 +150,8 @@ describe("Étape 9 : le téléphone du livreur", () => {
   });
 
   test("10. Une position refusée n'atteint pas la base", async () => {
-    const journal = [];
-    const { app } = appLivreurs({
-      espion: (db) => {
-        const prepareOriginal = db.prepare.bind(db);
-        db.prepare = (sql) => {
-          const stmt = prepareOriginal(sql);
-          for (const m of ["all", "get", "run"]) {
-            const originale = stmt[m].bind(stmt);
-            stmt[m] = (...p) => {
-              journal.push(sql);
-              return originale(...p);
-            };
-          }
-          return stmt;
-        };
-      },
-    });
+    let journal;
+    const { app } = appLivreurs({ espion: (db) => (journal = espionner(db)) });
     for (let i = 0; i < 20; i++) await envoyer(app, 1, PARIS);
     expect(journal.length).toBeGreaterThan(0); // l'espion fonctionne
 

@@ -149,3 +149,12 @@
 **Ce qu'on a dû corriger, et pourquoi :**
 - Une modification automatique du README a abîmé des apostrophes : corrigée avant le commit.
 - Limites connues, à expliquer à la démo : sans authentification, le `courierId` est déclaré par le client (fausses positions possibles, changement d'ID pour contourner la limite).
+
+## Refactoring (après l'étape 9)
+
+**Ce qu'on a demandé à l'IA :**
+> Peux-tu refactoriser le code ? (L'IA a proposé 3 options ; nous avons choisi A : seulement des petits refactorings sûrs, sans découper `app.js`, le jour du rendu.)
+
+**Ce qu'elle a bien fait :**
+
+**Ce qu'on a dû corriger, et pourquoi :**

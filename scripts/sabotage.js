@@ -40,7 +40,8 @@ const SABOTAGES = [
     protection: "404 sur une commande inexistante",
     sabotage: "on ne vérifie plus que la commande existe",
     fichier: "src/app.js",
-    remplacements: [['\n      if (!commande) return problem(404, "ORDER_NOT_FOUND"', '\n      if (false) return problem(404, "ORDER_NOT_FOUND"']],
+    // 6 espaces : la route GET /orders/:orderId (le paiement, lui, a 4 espaces)
+    remplacements: [["\n      if (!commande) return commandeIntrouvable(orderId);", "\n      if (false) return commandeIntrouvable(orderId);"]],
     test: ["tests/etape-2.test.js", "8. Commande inexistante"],
   },
   {

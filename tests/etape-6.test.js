@@ -1,6 +1,6 @@
 // Étape 6 : un compteur à l'entrée (cas validés par l'équipe : 1 à 8).
 import { describe, test, expect } from "bun:test";
-import { makeTestApp, call } from "./fixtures.js";
+import { makeTestApp, call, espionner } from "./fixtures.js";
 
 // Fausse horloge : on part de 10:00:45 UTC, donc à 15 secondes de la minute suivante.
 const DEBUT = Date.parse("2026-12-10T10:00:45Z");
@@ -90,23 +90,8 @@ describe("Étape 6 : un compteur à l'entrée", () => {
 
   test("5. Une requête rejetée n'atteint jamais la base", async () => {
     // Espion posé avant createApp : il note chaque requête SQL exécutée.
-    const journal = [];
-    const { db, app } = appLimitee({
-      avantApp: (db) => {
-        const prepareOriginal = db.prepare.bind(db);
-        db.prepare = (sql) => {
-          const stmt = prepareOriginal(sql);
-          for (const m of ["all", "get", "run"]) {
-            const originale = stmt[m].bind(stmt);
-            stmt[m] = (...p) => {
-              journal.push(sql);
-              return originale(...p);
-            };
-          }
-          return stmt;
-        };
-      },
-    });
+    let journal;
+    const { db, app } = appLimitee({ avantApp: (db) => (journal = espionner(db)) });
     await rafale(app, 100);
     expect(journal.length).toBeGreaterThan(0); // l'espion fonctionne : les 100 premières ont lu la base
 

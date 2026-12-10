@@ -7,7 +7,8 @@ const DEFAULT_LIMIT = 20; // contrat : 20 par défaut
 const MAX_LIMIT = 50; // étape 3 (Q2) : 50 au maximum, une demande plus grande est plafonnée
 
 // Date ISO 8601 UTC sans millisecondes : "2026-11-20T18:30:00Z"
-const isoNow = () => new Date().toISOString().replace(/\.\d{3}Z$/, "Z");
+const isoUtc = (date) => date.toISOString().replace(/\.\d{3}Z$/, "Z");
+const isoNow = () => isoUtc(new Date());
 
 // ---------------------------------------------------------------------------
 // Idempotence du paiement (étape 4)
@@ -16,7 +17,7 @@ const CLE_MAX = 255; // Q8 : une clé de 1 à 255 caractères (contrat)
 const DUREE_CLE_MS = 24 * 3600 * 1000; // Q3 : une clé est conservée 24 heures
 
 // Date limite : une clé créée avant ce moment est traitée comme inconnue.
-const limiteConservation = () => new Date(Date.now() - DUREE_CLE_MS).toISOString().replace(/\.\d{3}Z$/, "Z");
+const limiteConservation = () => isoUtc(new Date(Date.now() - DUREE_CLE_MS));
 
 // JSON avec les champs triés : { "b":1, "a":2 } et {"a":2,"b":1} donnent le même texte.
 function jsonCanonique(valeur) {
@@ -194,6 +195,10 @@ const toCourierPosition = (p) => ({
   updatedAt: p.updated_at,
 });
 
+// 404 utilisés par plusieurs routes : un seul endroit pour le code et le message.
+const commandeIntrouvable = (orderId) => problem(404, "ORDER_NOT_FOUND", `La commande ${orderId} n'existe pas.`);
+const livreurIntrouvable = (courierId) => problem(404, "COURIER_NOT_FOUND", `Le livreur ${courierId} n'existe pas.`);
+
 // Étape 9, Q4 : l'envoi de position est compté par livreur. Reconnu sur l'URL brute, avant le routage.
 const URL_POSITION = /^\/v1\/couriers\/([^/]+)\/position\/?$/;
 
@@ -289,6 +294,24 @@ export function createApp(
     return toOrder(commande, lignesEnBase);
   });
 
+  // Étape 7 : un code promo (insensible à la casse) doit exister et être valable maintenant.
+  // Renvoie { promo } (la ligne de promo_codes) ou { erreur } (le 422 à renvoyer tel quel).
+  function verifierCodePromo(codeRecu) {
+    const code = codeRecu.toUpperCase();
+    const promo = sql.codePromo.get(code);
+    const maintenant = isoNow(); // dates ISO 8601 UTC : comparables comme du texte
+    let raison = null;
+    if (!promo) raison = "n'existe pas";
+    else if (maintenant < promo.valid_from) raison = `n'est valable qu'à partir du ${promo.valid_from}`;
+    else if (maintenant > promo.valid_until) raison = `a expiré le ${promo.valid_until}`;
+    if (!raison) return { promo };
+    return {
+      erreur: problem(422, "PROMO_CODE_INVALID", `Le code promo ${code} ${raison} : retirez-le ou utilisez un autre code.`, {
+        errors: [{ field: "promoCode", detail: raison }],
+      }),
+    };
+  }
+
   // Paiement idempotent (étape 4). Tout se passe dans UNE transaction, sans await à l'intérieur (Q7) :
   // - deux envois simultanés ne peuvent pas s'entremêler (le code est synchrone du début à la fin) ;
   // - une panne à n'importe quel moment annule tout : ni paiement fantôme, ni clé enregistrée.
@@ -307,7 +330,7 @@ export function createApp(
 
     // 2. Clé nouvelle : existence, puis état de la commande (erreurs non mémorisées, Q6).
     const commande = sql.commande.get(orderId);
-    if (!commande) return problem(404, "ORDER_NOT_FOUND", `La commande ${orderId} n'existe pas.`);
+    if (!commande) return commandeIntrouvable(orderId);
     if (commande.status === "paid")
       return problem(409, "ORDER_ALREADY_PAID", `La commande ${orderId} est déjà payée.`);
 
@@ -410,7 +433,7 @@ export function createApp(
       if (orderId === null) return idInvalide(params.orderId);
 
       const commande = sql.commande.get(orderId);
-      if (!commande) return problem(404, "ORDER_NOT_FOUND", `La commande ${orderId} n'existe pas.`);
+      if (!commande) return commandeIntrouvable(orderId);
       return toOrder(commande, sql.lignes.all(orderId));
     })
 
@@ -448,20 +471,9 @@ export function createApp(
         // Étape 7 : code promo facultatif. Inconnu ou hors de ses dates → 422, aucune commande créée (Q4).
         let promo = null;
         if (corps.promoCode !== undefined) {
-          const code = corps.promoCode.toUpperCase(); // insensible à la casse
-          promo = sql.codePromo.get(code);
-          const maintenant = isoNow(); // dates ISO 8601 UTC : comparables comme du texte
-          let raison = null;
-          if (!promo) raison = "n'existe pas";
-          else if (maintenant < promo.valid_from) raison = `n'est valable qu'à partir du ${promo.valid_from}`;
-          else if (maintenant > promo.valid_until) raison = `a expiré le ${promo.valid_until}`;
-          if (raison)
-            return problem(
-              422,
-              "PROMO_CODE_INVALID",
-              `Le code promo ${code} ${raison} : retirez-le ou utilisez un autre code.`,
-              { errors: [{ field: "promoCode", detail: raison }] },
-            );
+          const verification = verifierCodePromo(corps.promoCode);
+          if (verification.erreur) return verification.erreur;
+          promo = verification.promo;
         }
 
         const commande = creerCommande(restaurantId, corps.userId, lignes, promo);
@@ -521,8 +533,7 @@ export function createApp(
         if (errors.length > 0) return validationFailed(errors);
 
         // Existence, puis enregistrement (remplace la position précédente). 200 à chaque envoi (Q5).
-        if (!sql.livreurExiste.get(courierId))
-          return problem(404, "COURIER_NOT_FOUND", `Le livreur ${courierId} n'existe pas.`);
+        if (!sql.livreurExiste.get(courierId)) return livreurIntrouvable(courierId);
         return toCourierPosition(sql.enregistrerPosition.get(courierId, corps.latitude, corps.longitude, isoNow()));
       },
       { parse: "none" }, // on lit le corps nous-mêmes (lireCorpsJson), comme pour les autres écritures
@@ -533,8 +544,7 @@ export function createApp(
       const courierId = parseId(params.courierId);
       if (courierId === null) return idInvalide(params.courierId);
 
-      if (!sql.livreurExiste.get(courierId))
-        return problem(404, "COURIER_NOT_FOUND", `Le livreur ${courierId} n'existe pas.`);
+      if (!sql.livreurExiste.get(courierId)) return livreurIntrouvable(courierId);
       const position = sql.position.get(courierId);
       if (!position)
         return problem(404, "POSITION_NOT_FOUND", `Le livreur ${courierId} n'a encore envoyé aucune position.`);

@@ -3,30 +3,9 @@ import { describe, test, expect, beforeAll, beforeEach } from "bun:test";
 import { openDb } from "../src/db.js";
 import { seed } from "../src/seed.js";
 import { createApp } from "../src/app.js";
-import { makeTestApp, call } from "./fixtures.js";
+import { makeTestApp, call, espionner } from "./fixtures.js";
 
 const MAX = 50;
-
-// Espion : enregistre chaque requête SQL exécutée par l'app, avec ses paramètres
-// et le nombre de lignes renvoyées par SQLite. Il enveloppe db.prepare avant createApp().
-function espionner(db) {
-  const journal = [];
-  const prepareOriginal = db.prepare.bind(db);
-  db.prepare = (sql) => {
-    const stmt = prepareOriginal(sql);
-    for (const methode of ["all", "get", "run"]) {
-      const originale = stmt[methode].bind(stmt);
-      stmt[methode] = (...params) => {
-        const resultat = originale(...params);
-        const lignes = Array.isArray(resultat) ? resultat.length : resultat ? 1 : 0;
-        journal.push({ sql, params, lignes });
-        return resultat;
-      };
-    }
-    return stmt;
-  };
-  return journal;
-}
 
 // Base de 5 000 commandes connues (seed à graine fixe) : ID 1 à 5000, la plus récente = 5000.
 let db, app, journal;
